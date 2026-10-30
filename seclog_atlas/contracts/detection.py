@@ -1,0 +1,68 @@
+"""
+Detection signal contract (contract owner: Detection/confidence workstream).
+
+A signal is an observation that something deserves attention. It is not proof
+of compromise, and its score is never a calibrated probability.
+"""
+
+from __future__ import annotations
+
+import re
+from enum import Enum
+from typing import List, Optional, Tuple
+
+from pydantic import ConfigDict, Field, model_validator
+
+from seclog_atlas.contracts.common import EVENT_ID_PATTERN, ContractModel, UtcDatetime, stable_hash
+
+
+class DetectorType(str, Enum):
+    RULE = "rule"
+    ANOMALY_MODEL = "anomaly_model"
+    CORRELATION = "correlation"
+
+
+class Severity(str, Enum):
+    INFO = "info"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+class SignalScoreType(str, Enum):
+    RULE_MATCH = "rule_match"                  # binary match; score is None
+    ANOMALY_SCORE = "uncalibrated_anomaly_score"  # higher = more anomalous; NOT a probability
+
+
+class DetectionSignal(ContractModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    signal_id: str = Field(..., pattern=r"^SIG-[0-9a-f]{16}$")
+    detector_type: DetectorType
+    detector_id: str = Field(..., min_length=1, description="rule_id or model name")
+    detector_version: str = Field(..., min_length=1, description="Rule config or model version")
+    event_ids: Tuple[str, ...] = Field(..., min_length=1)
+    entity_ids: Tuple[str, ...] = ()
+    severity: Severity
+    score_type: SignalScoreType
+    score: Optional[float] = None
+    reason: str = Field(..., min_length=1)
+    created_at: UtcDatetime
+
+    @model_validator(mode="after")
+    def _check(self) -> "DetectionSignal":
+        bad = [e for e in self.event_ids if not re.match(EVENT_ID_PATTERN, e)]
+        if bad:
+            raise ValueError(f"Invalid event IDs in signal: {bad}")
+        if self.score_type == SignalScoreType.ANOMALY_SCORE and self.score is None:
+            raise ValueError("Anomaly-score signals must carry a score")
+        if self.score_type == SignalScoreType.RULE_MATCH and self.score is not None:
+            raise ValueError("Rule-match signals must not carry a numeric score")
+        expected = make_signal_id(self.detector_id, self.detector_version, self.event_ids)
+        if self.signal_id != expected:
+            raise ValueError(f"signal_id {self.signal_id} does not match derived ID {expected}")
+        return self
+
+
+def make_signal_id(detector_id: str, detector_version: str, event_ids: List[str] | Tuple[str, ...]) -> str:
+    return f"SIG-{stable_hash(detector_id, detector_version, *sorted(event_ids))}"

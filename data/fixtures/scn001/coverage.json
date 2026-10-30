@@ -1,0 +1,12 @@
+{
+  "dataset_id": "fixture-scn001",
+  "visibility": "operational",
+  "note": "Telemetry collection status known to the SOC. Visible to the online pipeline.",
+  "records": [
+    {"source_type": "auth",    "host_id": null,    "window_seconds": [0, 9000],   "status": "available"},
+    {"source_type": "process", "host_id": null,    "window_seconds": [0, 9000],   "status": "available"},
+    {"source_type": "process", "host_id": "C1024", "window_seconds": [3800, 4800], "status": "unavailable", "note": "Process agent on C1024 offline (simulated host agent outage)"},
+    {"source_type": "dns",     "host_id": null,    "window_seconds": [0, 9000],   "status": "available"},
+    {"source_type": "netflow", "host_id": null,    "window_seconds": [0, 9000],   "status": "available"}
+  ]
+}

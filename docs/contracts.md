@@ -1,0 +1,45 @@
+# Frozen Contracts (schema v1.0.0)
+
+Code: `seclog_atlas/contracts/`. Tests: `seclog_atlas/contracts/tests/test_contracts.py`.
+Every model forbids unknown fields. Changing a contract means: bump `SCHEMA_VERSION`, update this file, and add an entry to `BUILD_LOG.md`.
+
+## Conventions
+
+| Thing | Convention |
+|---|---|
+| Time | Timezone-aware datetimes only; stored in UTC. Naive datetimes are rejected. The source timestamp is preserved verbatim in `event_time_raw`. |
+| Event ID | `EVT-` + 16 hex chars of sha256(dataset_id, source_type, source_event_id). Deterministic, so re-ingestion is idempotent. The validator rejects a mismatched ID. |
+| Source event ID | `<file stem>:<1-based line>` for LANL-format files, e.g. `auth:7` |
+| Entity ID | `<type>:<value>`, e.g. `host:C305`, `user:U101@DOM1` |
+| Other IDs | `SIG-<hash>` (derived), `HYP-…`, `INC-…`, `GAP-…`, `QRY-…` |
+| Missing values | Empty string → `None`. A **core** field that is `None` must carry a `MISSING_FIELD` quality flag. |
+
+## Owner → contract
+
+| Workstream | Contract | Key guarantees |
+|---|---|---|
+| P1 Data | `NormalizedEvent`, `RawEventReference`, `ParseErrorRecord`, `SourceCoverageRecord` | Provenance-bound IDs; immutable events; malformed rows become `ParseErrorRecord`, never dropped |
+| P2 Detection | `DetectionSignal` | Cites ≥1 valid event ID; rules carry no score; anomaly scores are labelled *uncalibrated* |
+| P3 Graph/Hypotheses | `GraphNode`, `GraphEdge`, `IncidentHypothesis`, `EvidenceGap` | Event nodes link to their source record; observed edges need provenance; inferred edges need a reason and producer; hypotheses can only cite their own events |
+| P2 Confidence | `ConfidenceAssessment` | A heuristic score **cannot** carry a probability; a calibrated score needs a calibration version; an abstention needs a reason |
+| P4 Selector | `QuerySpec`, `QueryRequest`, `QueryExecution` | Requests are validated against a finite catalog; predicted impact declares `expected_information_gain` vs `heuristic_proxy`; `ZERO_RESULTS` ≠ `SOURCE_UNAVAILABLE` |
+
+## Deliberate deviations from the handoff spec
+
+1. **No `label` field on `NormalizedEvent`.** The spec lists `label` as "evaluation only". Here labels live in a separate `EvaluationLabel` model and store, so the online pipeline cannot read them even by accident. This is a stronger form of the same rule.
+2. **`QueryExecution` has no withheld/revealed marker.** If the selector could see which returned events had been withheld, that would leak information about the protected pool. The executor records reveals in an evaluation-only audit log instead.
+3. **Ports are strings.** LANL anonymizes ports as tokens (`N2001`).
+4. **`incident_id` added to hypotheses.** Competing hypotheses need a shared group key.
+5. **`gap_rule_id` is required on gaps.** Every gap must name the explicit rule that produced it (spec §10).
+6. **Coverage defaults to `UNKNOWN`, never `AVAILABLE`.** The existing selector assumes "unregistered = available"; the new contract does not.
+
+## Core fields per source (must be filled or flagged)
+
+| Source | Core fields |
+|---|---|
+| auth | user_id, src_host_id, dst_host_id, host_id |
+| process | user_id, host_id, process_name |
+| dns | src_host_id, host_id, dns_query |
+| netflow | src_host_id, dst_host_id, host_id, dst_port, protocol |
+
+`host_id` = the host where the event was recorded. The per-source mapping is defined in the Phase 2 parser and documented in `data-dictionary.md`.

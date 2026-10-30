@@ -1,0 +1,31 @@
+{
+  "scenario_id": "SCN-001",
+  "visibility": "EVALUATION_ONLY",
+  "title": "Password guessing then lateral movement, with a benign admin alternative",
+  "expected_steps": [
+    {"step": 1, "description": "Repeated NTLM logon failures U101 from C17 to C305", "source_event_ids": ["auth:2", "auth:3", "auth:4", "auth:5"]},
+    {"step": 2, "description": "Successful logon U101 C17->C305 after failures", "source_event_ids": ["auth:6"]},
+    {"step": 3, "description": "Process P4021 started by U101 on C305", "source_event_ids": ["proc:2", "proc:3"]},
+    {"step": 4, "description": "C305 resolves and connects to C1024 over port 445", "source_event_ids": ["dns:1", "flows:1"]},
+    {"step": 5, "description": "Lateral logon U101 C305->C1024", "source_event_ids": ["auth:7"]},
+    {"step": 6, "description": "Large transfer C305->C1024", "source_event_ids": ["flows:2"]}
+  ],
+  "benign_alternative": {
+    "description": "Admin U9 maintenance on C305 via C586; unrelated to U101 activity",
+    "source_event_ids": ["auth:8", "proc:4", "proc:5", "dns:2", "flows:3"]
+  },
+  "background_benign": {
+    "description": "Routine logons, including one single-failure typo by U55 that must not trigger a brute-force rule",
+    "source_event_ids": ["auth:1", "proc:1", "auth:9", "auth:10", "auth:11"]
+  },
+  "quality_cases": {
+    "placeholder_entities": ["auth:12"],
+    "malformed_rows": ["auth:13"]
+  },
+  "missingness": {
+    "withheld_source_event_ids": ["auth:7"],
+    "withheld_reason": "Lateral logon initially invisible; revealable only by a valid auth query covering U101/C305/C1024 near t=3900",
+    "source_outages": [{"source_type": "process", "host_id": "C1024", "window_seconds": [3800, 4800]}]
+  },
+  "label_notes": "protected/redteam.txt labels only step 5, mirroring LANL's partial red-team annotation. Unlabelled events are 'unknown', not benign."
+}

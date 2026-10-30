@@ -1,0 +1,19 @@
+{
+  "dataset_id": "fixture-scn001",
+  "kind": "controlled_synthetic",
+  "disclaimer": "Hand-authored controlled scenario in LANL Cyber1 file format. Not real enterprise telemetry.",
+  "format": "lanl_cyber1",
+  "time_basis": "relative_seconds",
+  "time_anchor_utc": "2026-01-05T00:00:00Z",
+  "time_anchor_note": "LANL timestamps are second offsets with no published epoch; the anchor is a documented convention, and every event carries the RELATIVE_TIMESTAMP quality flag.",
+  "observation_window_seconds": [0, 9000],
+  "files": {
+    "auth": {"path": "raw/auth.txt", "columns": ["time", "src_user", "dst_user", "src_computer", "dst_computer", "auth_type", "logon_type", "auth_orientation", "success"]},
+    "process": {"path": "raw/proc.txt", "columns": ["time", "user", "computer", "process_name", "start_end"]},
+    "dns": {"path": "raw/dns.txt", "columns": ["time", "src_computer", "computer_resolved"]},
+    "netflow": {"path": "raw/flows.txt", "columns": ["time", "duration", "src_computer", "src_port", "dst_computer", "dst_port", "protocol", "packet_count", "byte_count"]}
+  },
+  "source_event_id_convention": "<file stem>:<1-based line number> within this subset file, e.g. 'auth:7'",
+  "protected_paths": ["protected/"],
+  "license_notes": "Synthetic; no redistribution restrictions."
+}
