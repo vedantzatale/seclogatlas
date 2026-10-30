@@ -5,9 +5,11 @@ __pycache__/
 .env
 *.env
 
-# Real datasets and generated artifacts stay out of Git; fixtures are committed.
+# Real datasets and generated artifacts stay out of Git; fixtures are committed (NFR-12).
+data/lanl/
 data/raw/
 data/processed/
+outputs/
 experiments/results/
 *.parquet
 *.sqlite

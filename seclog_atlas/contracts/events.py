@@ -46,9 +46,15 @@ class QualityCode(str, Enum):
     UNPARSEABLE_FIELD = "unparseable_field"
     PLACEHOLDER_ENTITY = "placeholder_entity"      # e.g. LANL '?' or ANONYMOUS LOGON
     RELATIVE_TIMESTAMP = "relative_timestamp"      # source time is an offset, anchored via manifest
+    TIMEZONE_ASSUMED = "timezone_assumed"          # naive source timestamp interpreted as UTC by documented rule
     TIMESTAMP_SKEW_SUSPECTED = "timestamp_skew_suspected"
     DELAYED_ARRIVAL = "delayed_arrival"
     DUPLICATE_SUSPECTED = "duplicate_suspected"
+
+
+MISSING_EXPLANATIONS = frozenset({
+    QualityCode.MISSING_FIELD, QualityCode.UNPARSEABLE_FIELD, QualityCode.PLACEHOLDER_ENTITY,
+})
 
 
 class QualityFlag(ContractModel):
@@ -114,6 +120,10 @@ class NormalizedEvent(ContractModel):
 
     event_action: str = Field(..., min_length=1, description="Normalized verb, e.g. 'logon', 'process_start'")
     outcome: EventOutcome = EventOutcome.UNKNOWN
+    multiplicity: int = Field(
+        default=1, ge=1,
+        description="Identical source rows collapsed into this event (FR-06); counts must use this, not 1",
+    )
 
     raw_attributes: Dict[str, Any] = Field(default_factory=dict)
     quality_flags: Tuple[QualityFlag, ...] = ()
@@ -125,17 +135,14 @@ class NormalizedEvent(ContractModel):
             raise ValueError(
                 f"event_id {self.event_id} does not match provenance-derived ID {expected}"
             )
-        flagged_missing = {
-            f.field for f in self.quality_flags
-            if f.code in (QualityCode.MISSING_FIELD, QualityCode.UNPARSEABLE_FIELD)
-        }
+        flagged_missing = {f.field for f in self.quality_flags if f.code in MISSING_EXPLANATIONS}
         unexplained = sorted(
             name for name in CORE_FIELDS[self.source_type]
             if getattr(self, name) is None and name not in flagged_missing
         )
         if unexplained:
             raise ValueError(
-                f"Core fields {unexplained} are None without a MISSING_FIELD/UNPARSEABLE_FIELD quality flag"
+                f"Core fields {unexplained} are None without a missing/unparseable/placeholder quality flag"
             )
         return self
 
@@ -154,6 +161,7 @@ class NormalizedEvent(ContractModel):
 class RawRecordStatus(str, Enum):
     PARSED = "parsed"
     PARSE_ERROR = "parse_error"
+    DUPLICATE_COLLAPSED = "duplicate_collapsed"  # identical to an earlier row; counted in its multiplicity
 
 
 class RawEventReference(ContractModel):
@@ -167,6 +175,10 @@ class RawEventReference(ContractModel):
     line_number: int = Field(..., ge=1)
     raw_sha256: str = Field(..., pattern=r"^[0-9a-f]{64}$")
     status: RawRecordStatus
+    event_id: Optional[str] = Field(
+        default=None, pattern=EVENT_ID_PATTERN,
+        description="Normalized event this row produced or was collapsed into; None for parse errors",
+    )
 
 
 class ParseErrorRecord(ContractModel):

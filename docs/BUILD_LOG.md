@@ -49,4 +49,54 @@ The running record of what was built, why, and how it was verified. Newest entri
 - LANL formats in the fixture follow public documentation and still need to be checked against real downloaded files.
 - No git repo yet.
 
-**Next — Milestone 2 (vertical slice):** LANL parser → normalized JSONL + SQLite store → one rule (brute-force-then-success) → minimal NetworkX graph → one hypothesis pair plus one gap → one catalog query that reveals the withheld `auth:7` through an isolated executor → updated assessment. One integration test drives it end to end on SCN-001.
+**Next:** see Milestone 2.
+
+---
+
+## Project decisions (2026-10-30, after reading the sponsor deliverables PDF)
+
+- **The whole project is built here, all four work areas, to equal depth**, in dependency order (plan: [ROADMAP.md](ROADMAP.md)). This replaces the earlier "thin vertical slice first" plan: contracts are frozen, so the layers can be built properly one at a time without integration risk.
+- **Requirements baseline = the sponsor SRS** (FR-01–FR-32, NFR-01–NFR-15, TC-01–TC-20). The handoff's missing-evidence / next-best-evidence research becomes part of FR-28/FR-30.
+- **The Member 2 detection engine the PDF describes (107 tests) is not in this workspace.** Detection will be built here to the PDF's exact specification (R001–R007 thresholds, features, Isolation Forest settings) unless that code is provided.
+- **Git:** repo initialised on `main`. Commit 1 = prototype exactly as received; each milestone after that is built on its own branch and merged with `--no-ff`. Line endings normalised to LF (`.gitattributes`) so fixture checksums match on every OS.
+- **Legacy `next_best_evidence`:** kept until Milestone 8 replaces it (its `uncertainty.py` math will be reused). Its README claims were unsupported and are gone from the project README.
+- Deleted the broken old venv at `E:\seclog\SecLog\.venv`.
+
+---
+
+## Milestone 2 — Ingestion, storage, quality, labels (2026-10-30)
+
+**Requirements:** FR-01–FR-08, NFR-01, NFR-09, NFR-12. **Branch:** `milestone-2-ingestion`.
+
+**Added**
+| File | Purpose |
+|---|---|
+| `seclog_atlas/ingestion/timestamps.py` | UTC conversion for relative / epoch / ISO times; invalid → rejected (FR-03) |
+| `seclog_atlas/ingestion/manifest.py` | Dataset manifest model (refuses data files under protected paths or outside the root); coverage loader |
+| `seclog_atlas/ingestion/lanl.py` | Parsers for all 4 LANL sources; `?` → `None` + flag, never guessed (FR-04, FR-05) |
+| `seclog_atlas/ingestion/pipeline.py` | Streaming (plain/gzip) ingestion with raw references, parse errors, duplicate collapse, ordering stats |
+| `seclog_atlas/ingestion/quality.py` | Quality report: per-field completeness, rejections, duplicates, out-of-order rows, coverage (FR-07) |
+| `seclog_atlas/storage/event_store.py` | SQLite store: exact JSON round trip, indexed **exact-match** host/user/time/source filters, idempotent re-ingest |
+| `seclog_atlas/storage/label_store.py` | Labels in a **separate SQLite file** |
+| `seclog_atlas/evaluation/labels.py` | LANL red-team matching and scenario labels (FR-08) |
+| `scripts/ingest.py` | FR-01 CLI: prints rows read/rejected; writes stores, JSONL, quality report |
+| `scripts/prepare_lanl_subset.py` | Streams LANL `.gz` once, cuts a time window, stops early, writes a checksummed manifest; red-team rows go to `protected/` |
+| `docs/data-dictionary.md`, `docs/ROADMAP.md`, `README.md` | Documentation |
+
+**Contract change 1.0.0 → 1.1.0:** added `NormalizedEvent.multiplicity`, `RawRecordStatus.DUPLICATE_COLLAPSED`, `RawEventReference.event_id`, `QualityCode.TIMEZONE_ASSUMED`; `PLACEHOLDER_ENTITY` now counts as an explained missing core field.
+
+**Design decisions**
+- **Duplicates are collapsed with a count, not deleted.** FR-06 requires removing duplicates, but LANL contains genuinely repeated identical events, and the brute-force rules count them. `multiplicity` keeps both requirements satisfied.
+- **Exact entity matching in SQL.** This fixes legacy defect D2 (where `C1` matched `C1024`), and a test pins it.
+- **Labels are physically separate.** A test asserts the event DB has no label table, and another uses a spy to show ingestion never opens `protected/`.
+- **Coverage defaults to unknown.** LANL publishes no sensor-availability data, so subsets get no coverage records instead of an assumed "available".
+
+**Fixture result** (`python scripts/ingest.py --manifest data/fixtures/scn001/dataset_manifest.json --out outputs/scn001 --labels`): 23 rows read, 1 rejected (`auth:13`, wrong column count), 22 events, 2 placeholder flags on `auth:12`, C1024 process outage reported, 17 labels all matched (the red-team row → `auth:7`).
+
+**Verified:** `python -m pytest -q` → **117 passed** (51 new: timestamps 9, parsers 8, pipeline 19, stores 9, labels 3, CLI 3).
+
+**Open**
+- LANL column orders are still unverified against real files (they need the download).
+- `process_id`/`parent_process_id`/IPs are not in LANL, so the parent-child process rule from the handoff cannot be implemented on LANL.
+
+**Next — Milestone 3 (detection engine):** YAML config with config hash; rules R001–R007 at the PDF's thresholds plus R008 password spray (CR-01); 16 leakage-safe event features with a history state; Isolation Forest (200 trees, seed 42, median imputer); validation-only threshold; save/load with schema check; model card.
