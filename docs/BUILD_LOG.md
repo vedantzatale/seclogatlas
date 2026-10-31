@@ -57,7 +57,7 @@ The running record of what was built, why, and how it was verified. Newest entri
 
 - **The whole project is built here, all four work areas, to equal depth**, in dependency order (plan: [ROADMAP.md](ROADMAP.md)). This replaces the earlier "thin vertical slice first" plan: contracts are frozen, so the layers can be built properly one at a time without integration risk.
 - **Requirements baseline = the sponsor SRS** (FR-01–FR-32, NFR-01–NFR-15, TC-01–TC-20). The handoff's missing-evidence / next-best-evidence research becomes part of FR-28/FR-30.
-- **The Member 2 detection engine the PDF describes (107 tests) is not in this workspace.** Detection will be built here to the PDF's exact specification (R001–R007 thresholds, features, Isolation Forest settings) unless that code is provided.
+- **The deliverables PDF's "implemented / tested / results" claims are not real.** The team confirmed on 2026-10-31 that no part of the project exists anywhere else. The Member 2 detection engine, its "107 passing tests", the B0/B1/B2 F1 scores (0.374 / 0.621 / 0.744), the model card numbers and the defect log are all draft placeholders for work still to be done. They must not be cited. The PDF is used **only as a requirements specification** (FR/NFR/TC IDs, rule thresholds, model settings). See [reference/STATUS_NOTE.md](reference/STATUS_NOTE.md).
 - **Git:** repo initialised on `main`. Commit 1 = prototype exactly as received; each milestone after that is built on its own branch and merged with `--no-ff`. Line endings normalised to LF (`.gitattributes`) so fixture checksums match on every OS.
 - **Legacy `next_best_evidence`:** kept until Milestone 8 replaces it (its `uncertainty.py` math will be reused). Its README claims were unsupported and are gone from the project README.
 - Deleted the broken old venv at `E:\seclog\SecLog\.venv`.
@@ -98,5 +98,17 @@ The running record of what was built, why, and how it was verified. Newest entri
 **Open**
 - LANL column orders are still unverified against real files (they need the download).
 - `process_id`/`parent_process_id`/IPs are not in LANL, so the parent-child process rule from the handoff cannot be implemented on LANL.
+
+---
+
+## Incident — laptop freeze while extracting LANL auth (2026-10-31)
+
+**Cause:** `auth.txt.gz` was dragged out of WinRAR. WinRAR first extracts a dragged file into `%TEMP%` on **C:** (`Rar$DR00.906`). That temp copy reached 14 GB and left C: with 1.4 GB free, so Windows stalled. Uncompressed, LANL auth is several times larger than the download.
+
+**Action:** stopped WinRAR and deleted its temp copy (C: back to 15.4 GB free). The partial `E:\seclog\datasets\lanl\auth.txt` (23.5 GB) is truncated and unusable.
+
+**Rule from now on:** **never extract LANL files.** `scripts/prepare_lanl_subset.py` streams the `.gz` files directly and writes only the selected time window.
+
+---
 
 **Next — Milestone 3 (detection engine):** YAML config with config hash; rules R001–R007 at the PDF's thresholds plus R008 password spray (CR-01); 16 leakage-safe event features with a history state; Isolation Forest (200 trees, seed 42, median imputer); validation-only threshold; save/load with schema check; model card.
