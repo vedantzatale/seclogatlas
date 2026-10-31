@@ -2,7 +2,7 @@
 
 Source of requirements: `docs/reference/SecLog_Atlas_Project_Deliverables.pdf` (sponsor SRS: FR-01–FR-32, NFR-01–NFR-15) plus the research extension in `docs/reference/SecLog_Atlas_Project_Handoff_for_Claude.docx` (missing-evidence analysis and next-best-evidence selection).
 
-All four work areas are built here, in dependency order, each to the same standard.
+All four work areas are built here, in dependency order, each to the same standard. The PDF's status columns and results are drafts, not achievements ([reference/STATUS_NOTE.md](reference/STATUS_NOTE.md)); only this roadmap and the build log record real progress.
 
 | # | Milestone | Requirements | Status |
 |---|---|---|---|
