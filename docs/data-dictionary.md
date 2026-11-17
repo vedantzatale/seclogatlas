@@ -39,7 +39,19 @@ Normalized event contract: `seclog_atlas/contracts/events.py`, schema **1.1.0**.
 | `flows.txt` | time, duration, src comp, src port, dst comp, dst port, protocol, packets, bytes | src computer | duration/packets/bytes in raw_attributes |
 | `redteam.txt` | time, user@domain, src computer, dst computer | — | **Evaluation only.** Matched to auth rows with the same time, user, src and dst |
 
-**Unverified:** these column orders come from LANL's published description. They must be checked against the downloaded files (Milestone: real-data ingestion).
+**Verified 2026-11-17** against the downloaded files: the first and last rows of all five files have the column counts and order above. Examples: auth `1,ANONYMOUS LOGON@C586,ANONYMOUS LOGON@C586,C1250,C586,NTLM,Network,LogOn,Success`; proc `1,C1$@DOM1,C1,P16,Start`; flows `1,0,C1065,389,C3799,N10451,6,10,5323` (ports mix numbers and `N…` tokens, which is why they are strings); dns `2,C4653,C5030`; redteam `150885,U620@DOM1,C17693,C1003`.
+
+### LANL release inventory (stream-verified 2026-11-17)
+
+| File | Rows | Uncompressed | Time span (s) | Status |
+|---|---|---|---|---|
+| redteam.txt.gz | 749 | <1 MB | 150,885 – 2,557,047 | complete |
+| dns.txt | 40,821,591 | 0.81 GB | 2 – 5,011,199 | complete |
+| flows.txt.gz | 129,977,412 | 5.24 GB | 1 – 3,126,928 (flows cover ~36 days) | complete |
+| proc.txt.gz | 426,045,096 | 15.4 GB | 1 – 5,011,199 | complete |
+| auth.txt.gz | 567,958,125 of 1,051,430,459 | 39.0 GB of ~70 GB | 1 – 2,912,142 | **truncated download; re-download pending** |
+
+Every red-team event lies before t = 2,557,047, so subsets ending before t ≈ 2,900,000 are unaffected by the truncation. Computer accounts (`C594$@DOM1`) appear as users; they are real principals and are kept as-is.
 
 ## Quality flags
 
