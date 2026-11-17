@@ -93,7 +93,6 @@ def ingest_dataset(
 
     for source_type, spec in manifest.files.items():
         stat = stats.setdefault(source_type, SourceStats())
-        parser = PARSERS[source_type]
         expected = EXPECTED_COLUMNS[source_type]
         if len(spec.columns) != expected:
             raise ValueError(f"Manifest declares {len(spec.columns)} columns for {source_type.value}, "

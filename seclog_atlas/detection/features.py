@@ -1,0 +1,200 @@
+"""
+Leakage-safe behavioural features (FR-14).
+
+Event-level features (16, or 15 with hour-of-day disabled) are read from a
+history state *before* the event is added, so appending future events never
+changes an earlier row, and input order never matters (events are processed in
+(time, event_id) order). Entity-window features (12) summarise one user's
+activity in a tumbling window and use only earlier windows for novelty.
+
+Missing information is NaN (imputed later by the model pipeline); nothing is
+invented here.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Dict, List, Sequence, Set, Tuple
+
+import numpy as np
+
+from seclog_atlas.contracts import NormalizedEvent
+from seclog_atlas.detection.auth import auth_decisions, chronological, is_failure, is_success, missing_core_fields, parse_quality
+from seclog_atlas.detection.config import DetectionConfig
+from seclog_atlas.detection.windows import windows_by_key, ts
+
+FEATURE_VERSION = "m3-features-1.0.0"
+NAN = float("nan")
+
+EVENT_FEATURES: Tuple[str, ...] = (
+    "user_events_window",            # weighted count of the user's prior events in the window
+    "user_failures_window",
+    "user_successes_window",
+    "user_failure_ratio_window",     # NaN when the user has no events in the window
+    "user_distinct_dst_hosts_window",
+    "user_distinct_actions_window",
+    "dst_distinct_users_window",     # distinct users seen on this destination in the window
+    "dst_failures_window",           # failures against this destination in the window
+    "log_seconds_since_user_prev",   # log1p; NaN for a user's first event
+    "user_is_new",
+    "user_host_pair_is_new",
+    "src_dst_pair_is_new",
+    "hour_of_day_frequency",         # share of the user's past events in this UTC hour (optional)
+    "is_failure",
+    "parse_quality",
+    "missing_core_fields",
+)
+
+ENTITY_WINDOW_FEATURES: Tuple[str, ...] = (
+    "events", "failures", "successes", "failure_ratio",
+    "distinct_src_hosts", "distinct_dst_hosts", "distinct_target_users",
+    "distinct_auth_types", "distinct_logon_types",
+    "max_events_per_minute", "mean_interarrival_seconds", "new_dst_hosts",
+)
+
+
+@dataclass
+class FeatureTable:
+    """Rows to score. row_event_ids lets every score point back to the exact events."""
+    unit: str                                   # "event" | "entity_window"
+    feature_version: str
+    feature_names: Tuple[str, ...]
+    row_ids: List[str]
+    row_event_ids: List[Tuple[str, ...]]
+    X: np.ndarray
+
+    def __len__(self) -> int:
+        return len(self.row_ids)
+
+    def subset(self, row_ids: Set[str]) -> "FeatureTable":
+        keep = [i for i, r in enumerate(self.row_ids) if r in row_ids]
+        return FeatureTable(self.unit, self.feature_version, self.feature_names,
+                            [self.row_ids[i] for i in keep], [self.row_event_ids[i] for i in keep],
+                            self.X[keep] if keep else np.empty((0, len(self.feature_names))))
+
+
+def event_feature_names(config: DetectionConfig) -> Tuple[str, ...]:
+    if config.features.use_hour_of_day:
+        return EVENT_FEATURES
+    return tuple(n for n in EVENT_FEATURES if n != "hour_of_day_frequency")
+
+
+def extract_event_features(events: Sequence[NormalizedEvent], config: DetectionConfig) -> FeatureTable:
+    names = event_feature_names(config)
+    span = config.features.window_seconds
+    user_win = windows_by_key(span, tracked=("dst", "action"))
+    dst_win = windows_by_key(span, tracked=("user",))
+    user_prev: Dict[str, float] = {}
+    users_seen: Set[str] = set()
+    user_host_pairs: Set[Tuple[str, str]] = set()
+    src_dst_pairs: Set[Tuple[str, str]] = set()
+    user_hours: Dict[str, Counter] = defaultdict(Counter)
+
+    rows: List[List[float]] = []
+    ids: List[str] = []
+    for event in chronological(auth_decisions(events, config)):
+        now = ts(event)
+        user, dst, src, m = event.user_id, event.dst_host_id, event.src_host_id, event.multiplicity
+        failed, succeeded = is_failure(event), is_success(event)
+        hour = event.event_time.astimezone(timezone.utc).hour
+
+        # ---- read history (state strictly before this event) ----
+        if user is not None:
+            uw = user_win[user]
+            uw.evict(now)
+            u_events = float(uw.total)
+            u_fail = float(uw.weights["failure"])
+            u_succ = float(uw.weights["success"])
+            u_ratio = u_fail / u_events if u_events else NAN
+            u_dsts = float(uw.count_distinct("dst"))
+            u_actions = float(uw.count_distinct("action"))
+            prev = user_prev.get(user)
+            since = math.log1p(max(0.0, now - prev)) if prev is not None else NAN
+            u_new = 0.0 if user in users_seen else 1.0
+            hours = user_hours[user]
+            total_hours = sum(hours.values())
+            hour_freq = hours[hour] / total_hours if total_hours else NAN
+            pair_new = (0.0 if (user, dst) in user_host_pairs else 1.0) if dst else NAN
+        else:
+            u_events = u_fail = u_succ = u_ratio = u_dsts = u_actions = since = u_new = hour_freq = pair_new = NAN
+        if dst is not None:
+            dw = dst_win[dst]
+            dw.evict(now)
+            d_users = float(dw.count_distinct("user"))
+            d_fail = float(dw.weights["failure"])
+        else:
+            d_users = d_fail = NAN
+        sd_new = (0.0 if (src, dst) in src_dst_pairs else 1.0) if (src and dst) else NAN
+
+        values = {
+            "user_events_window": u_events, "user_failures_window": u_fail, "user_successes_window": u_succ,
+            "user_failure_ratio_window": u_ratio, "user_distinct_dst_hosts_window": u_dsts,
+            "user_distinct_actions_window": u_actions, "dst_distinct_users_window": d_users,
+            "dst_failures_window": d_fail, "log_seconds_since_user_prev": since, "user_is_new": u_new,
+            "user_host_pair_is_new": pair_new, "src_dst_pair_is_new": sd_new, "hour_of_day_frequency": hour_freq,
+            "is_failure": 1.0 if failed else 0.0, "parse_quality": parse_quality(event),
+            "missing_core_fields": float(missing_core_fields(event)),
+        }
+        rows.append([values[n] for n in names])
+        ids.append(event.event_id)
+
+        # ---- then add this event to history ----
+        if user is not None:
+            user_win[user].add(now, event, m, failure=failed, success=succeeded, dst=dst, action=event.event_action)
+            user_prev[user] = now
+            users_seen.add(user)
+            user_hours[user][hour] += m
+            if dst:
+                user_host_pairs.add((user, dst))
+        if dst is not None:
+            dst_win[dst].add(now, event, m, failure=failed, user=user)
+        if src and dst:
+            src_dst_pairs.add((src, dst))
+
+    X = np.array(rows, dtype=float) if rows else np.empty((0, len(names)))
+    return FeatureTable("event", FEATURE_VERSION, names, ids, [(i,) for i in ids], X)
+
+
+def extract_entity_window_features(events: Sequence[NormalizedEvent], config: DetectionConfig) -> FeatureTable:
+    span = config.features.window_seconds
+    groups: Dict[Tuple[str, int], List[NormalizedEvent]] = defaultdict(list)
+    for event in chronological(auth_decisions(events, config)):
+        if event.user_id is not None:
+            groups[(event.user_id, int(ts(event) // span))].append(event)
+
+    known_hosts: Dict[str, Set[str]] = defaultdict(set)
+    rows, ids, row_events = [], [], []
+    # Novelty compares with *earlier* windows only, so process windows in time order.
+    for (user, bucket), members in sorted(groups.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        weights = [e.multiplicity for e in members]
+        n = float(sum(weights))
+        fails = float(sum(w for e, w in zip(members, weights) if is_failure(e)))
+        succ = float(sum(w for e, w in zip(members, weights) if is_success(e)))
+        dsts = {e.dst_host_id for e in members if e.dst_host_id}
+        per_minute = Counter()
+        for e, w in zip(members, weights):
+            per_minute[int(ts(e) // 60)] += w
+        times = [ts(e) for e in members]
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        values = [
+            n, fails, succ, fails / n if n else NAN,
+            float(len({e.src_host_id for e in members if e.src_host_id})),
+            float(len(dsts)),
+            float(len({e.target_user_id for e in members if e.target_user_id})),
+            float(len({e.raw_attributes.get("auth_type") for e in members} - {None, "?"})),
+            float(len({e.raw_attributes.get("logon_type") for e in members} - {None, "?"})),
+            float(max(per_minute.values())),
+            float(np.mean(gaps)) if gaps else NAN,
+            float(len(dsts - known_hosts[user])),
+        ]
+        known_hosts[user] |= dsts
+        start = datetime.fromtimestamp(bucket * span, tz=timezone.utc).isoformat()
+        rows.append(values)
+        ids.append(f"{user}|{start}")
+        row_events.append(tuple(e.event_id for e in members))
+
+    X = np.array(rows, dtype=float) if rows else np.empty((0, len(ENTITY_WINDOW_FEATURES)))
+    return FeatureTable("entity_window", FEATURE_VERSION, ENTITY_WINDOW_FEATURES, ids, row_events, X)

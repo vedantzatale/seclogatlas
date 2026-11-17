@@ -128,10 +128,14 @@ def test_time_window_must_be_ordered():
 
 # --- detection ------------------------------------------------------------
 
+SIGNAL_BASE = dict(config_hash="abcdef0123456789", title="t", window=TimeWindow(start=T0, end=T0))
+
+
 def test_signal_rules_never_carry_scores_and_anomalies_must():
     eid = auth_event().event_id
     common = dict(detector_id="R-AUTH-001", detector_version="1", event_ids=(eid,), severity=Severity.MEDIUM,
-                  reason="4 failures then success", created_at=T0, signal_id=make_signal_id("R-AUTH-001", "1", [eid]))
+                  reason="4 failures then success", created_at=T0, signal_id=make_signal_id("R-AUTH-001", "1", [eid]),
+                  **SIGNAL_BASE)
     DetectionSignal(detector_type=DetectorType.RULE, score_type=SignalScoreType.RULE_MATCH, **common)
     with pytest.raises(ValidationError, match="must not carry"):
         DetectionSignal(detector_type=DetectorType.RULE, score_type=SignalScoreType.RULE_MATCH, score=0.9, **common)
@@ -143,7 +147,7 @@ def test_signal_rejects_malformed_event_ids():
     with pytest.raises(ValidationError, match="Invalid event IDs"):
         DetectionSignal(detector_type=DetectorType.RULE, detector_id="R", detector_version="1",
                         event_ids=("auth:2",), severity=Severity.LOW, score_type=SignalScoreType.RULE_MATCH,
-                        reason="x", created_at=T0, signal_id=make_signal_id("R", "1", ["auth:2"]))
+                        reason="x", created_at=T0, signal_id=make_signal_id("R", "1", ["auth:2"]), **SIGNAL_BASE)
 
 
 # --- graph ----------------------------------------------------------------

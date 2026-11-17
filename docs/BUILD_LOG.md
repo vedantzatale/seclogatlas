@@ -112,3 +112,42 @@ The running record of what was built, why, and how it was verified. Newest entri
 ---
 
 **Next — Milestone 3 (detection engine):** YAML config with config hash; rules R001–R007 at the PDF's thresholds plus R008 password spray (CR-01); 16 leakage-safe event features with a history state; Isolation Forest (200 trees, seed 42, median imputer); validation-only threshold; save/load with schema check; model card.
+
+---
+
+## Milestone 3 — Detection engine (2026-11-17)
+
+**Requirements:** FR-09–FR-17, FR-20, NFR-02–NFR-05, NFR-08. **Branch:** `milestone-3-detection`. Design: [detection.md](detection.md).
+
+**Added**
+| File | Purpose |
+|---|---|
+| `configs/detection.yaml` | Every threshold and model setting; it equals the code defaults (tested) |
+| `seclog_atlas/detection/config.py` | Defaults ← YAML ← overrides deep merge; strict validation (unknown keys are errors); `config_hash` |
+| `seclog_atlas/detection/auth.py` | Auth-decision selection (LogOff excluded), parse quality, FR-09 label-like key stripping with warning |
+| `seclog_atlas/detection/windows.py` | Incremental sliding windows and alert episodes |
+| `seclog_atlas/detection/signals.py` | Builds signals with event IDs, entities, window, config hash |
+| `seclog_atlas/detection/rules.py` | `RuleBaseline` (training-only, JSON round trip, version-checked) and R001–R008 |
+| `seclog_atlas/detection/features.py` | 16 event features + 12 entity-window features, leakage-safe |
+| `seclog_atlas/detection/anomaly_detector.py` | Isolation Forest pipeline, scoring, threshold policies, robust-z explanations, signals, joblib persistence with schema check, model card |
+| `tests/test_isolation.py` | Static check: online packages never import evaluation code or the label store |
+| `docs/detection.md`, `requirements-dev.txt` | Docs; dev-only linter |
+
+**Contract change 1.1.0 → 1.2.0:** `DetectionSignal` gained `category`, `title`, `config_hash`, `window`, `threshold`, `matched_features`.
+
+**Design decisions**
+- **R008 password spray added now** (the PDF's CR-01), so the spray scenario is not missed by design.
+- **One alert per burst** (episode suppression), matching "one detection per qualifying window".
+- **`created_at` = event time** at which a detection became true, not wall-clock time. Output is identical across reruns.
+- **The detector never sees labels.** Excluding known positives from training is done by passing row IDs from the evaluation harness.
+- **The max-F1 threshold never cuts between tied scores**, so the reported validation F1 is one the threshold can actually achieve.
+
+**Fixture result:** exactly one signal: R002 (high) citing `auth:2`–`auth:6` (U101's 4 failures then success). R001 correctly stays silent (4 < 5), and U55's single typo triggers nothing.
+
+**Verified:** `python -m pyflakes …` clean. `python -m pytest -q` → **169 passed** in 44.7 s (52 new: config 3, rules 25, features 10, anomaly 13, isolation 3). An earlier run took > 10 min while a VS Code installer was using the CPU. It was re-run on an idle machine, so that was not a code problem.
+
+**Dependencies added (pinned):** scikit-learn 1.9.1, scipy 1.18.1, joblib 1.6.0, threadpoolctl 3.7.0, PyYAML 6.0.3.
+
+**Not done here (by plan):** train/validation/test split, B0/B1/B2, metrics, CLI scripts, synthetic demo dataset → Milestone 4. No detection quality numbers exist yet.
+
+**Next — Milestone 4 (correlation + evaluation harness):** seeded synthetic demo generator (several incidents + hard negatives, labels in a separate file); chronological, campaign-aware 50/20/30 split; shared-entity time-window correlation (B2); baselines B0 rules / B1 rules + IF / B2 correlation on identical test events; precision / recall / F1 / PR-AUC / FPR with explicit undefined handling; label-flip leakage test; run manifest; `train_detector.py`, `run_detection.py`, `run_baselines.py`.
