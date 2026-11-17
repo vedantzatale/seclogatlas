@@ -17,6 +17,7 @@ from seclog_atlas.contracts.detection import (
     DetectionSignal,
     DetectorType,
     Severity,
+    SignalCategory,
     SignalScoreType,
     make_signal_id,
 )

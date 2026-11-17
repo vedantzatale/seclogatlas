@@ -1,0 +1,164 @@
+"""
+Detection configuration (NFR-08): code defaults, deep-merged with YAML, validated, hashed.
+
+The defaults equal configs/detection.yaml, so a missing file never silently
+changes behaviour. config_hash is the SHA-256 of the canonical merged config.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional, Union
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+from seclog_atlas.contracts import Severity
+
+DEFAULT_CONFIG: Dict[str, Any] = {
+    "version": "m3-detection-1.0.0",
+    "auth": {"exclude_actions": ["auth_logoff"]},
+    "rules": {
+        "R001": {"enabled": True, "min_failures": 5, "window_seconds": 600, "severity": "medium"},
+        "R002": {"enabled": True, "min_consecutive_failures": 3, "window_seconds": 1800, "severity": "high"},
+        "R003": {"enabled": True, "min_user_history": 20, "severity": "low"},
+        "R004": {"enabled": True, "window_seconds": 600, "min_events": 30, "training_multiplier": 2.0,
+                 "severity": "low"},
+        "R005": {"enabled": True, "window_seconds": 1800, "min_hosts": 4, "training_multiplier": 1.5,
+                 "severity": "medium"},
+        "R006": {"enabled": True, "bucket_seconds": 3600, "min_events": 10, "bad_fraction": 0.30,
+                 "parse_quality_below": 0.7, "severity": "info", "max_cited_events": 100},
+        "R007": {"enabled": True, "max_silence_seconds": 3600, "severity": "info"},
+        "R008": {"enabled": True, "window_seconds": 1800, "min_users": 5, "severity": "medium"},
+    },
+    "features": {"window_seconds": 600, "use_hour_of_day": True},
+    "anomaly": {"n_estimators": 200, "max_samples": "auto", "random_state": 42, "severity": "medium",
+                "explanation_top_k": 3},
+    "threshold": {"policy": "auto", "quantile": 0.99, "fixed": None},
+}
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class AuthConfig(_Strict):
+    exclude_actions: List[str]
+
+
+class RuleBase(_Strict):
+    enabled: bool
+    severity: Severity
+
+
+class R001Config(RuleBase):
+    min_failures: int = Field(..., ge=1)
+    window_seconds: int = Field(..., ge=1)
+
+
+class R002Config(RuleBase):
+    min_consecutive_failures: int = Field(..., ge=1)
+    window_seconds: int = Field(..., ge=1)
+
+
+class R003Config(RuleBase):
+    min_user_history: int = Field(..., ge=0)
+
+
+class R004Config(RuleBase):
+    window_seconds: int = Field(..., ge=1)
+    min_events: int = Field(..., ge=1)
+    training_multiplier: float = Field(..., gt=0)
+
+
+class R005Config(RuleBase):
+    window_seconds: int = Field(..., ge=1)
+    min_hosts: int = Field(..., ge=1)
+    training_multiplier: float = Field(..., gt=0)
+
+
+class R006Config(RuleBase):
+    bucket_seconds: int = Field(..., ge=1)
+    min_events: int = Field(..., ge=1)
+    bad_fraction: float = Field(..., gt=0, le=1)
+    parse_quality_below: float = Field(..., gt=0, le=1)
+    max_cited_events: int = Field(..., ge=1)
+
+
+class R007Config(RuleBase):
+    max_silence_seconds: int = Field(..., ge=1)
+
+
+class R008Config(RuleBase):
+    window_seconds: int = Field(..., ge=1)
+    min_users: int = Field(..., ge=2)
+
+
+class RulesConfig(_Strict):
+    R001: R001Config
+    R002: R002Config
+    R003: R003Config
+    R004: R004Config
+    R005: R005Config
+    R006: R006Config
+    R007: R007Config
+    R008: R008Config
+
+
+class FeaturesConfig(_Strict):
+    window_seconds: int = Field(..., ge=1)
+    use_hour_of_day: bool
+
+
+class AnomalyConfig(_Strict):
+    n_estimators: int = Field(..., ge=1)
+    max_samples: Union[Literal["auto"], int, float]
+    random_state: int
+    severity: Severity
+    explanation_top_k: int = Field(..., ge=1)
+
+
+class ThresholdConfig(_Strict):
+    policy: Literal["auto", "max_f1", "quantile", "fixed"]
+    quantile: float = Field(..., gt=0, lt=1)
+    fixed: Optional[float] = None
+
+
+class DetectionConfig(_Strict):
+    version: str
+    auth: AuthConfig
+    rules: RulesConfig
+    features: FeaturesConfig
+    anomaly: AnomalyConfig
+    threshold: ThresholdConfig
+
+    @property
+    def config_hash(self) -> str:
+        canonical = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    merged = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def load_config(path: Optional[Path | str] = None, overrides: Optional[Dict[str, Any]] = None) -> DetectionConfig:
+    """Defaults <- YAML file <- overrides. Unknown keys are errors, not ignored."""
+    merged = DEFAULT_CONFIG
+    if path is not None:
+        loaded = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        if not isinstance(loaded, dict):
+            raise ValueError(f"{path} must contain a YAML mapping")
+        merged = deep_merge(merged, loaded)
+    if overrides:
+        merged = deep_merge(merged, overrides)
+    return DetectionConfig.model_validate(merged)

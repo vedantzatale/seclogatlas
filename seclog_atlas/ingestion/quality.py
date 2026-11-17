@@ -108,7 +108,7 @@ def render_quality_markdown(report: Dict[str, Any]) -> str:
                            for k, v in s["field_completeness"].items())
         lines.append(f"- **{name}**: {fields}")
         if s["quality_flags"]:
-            lines.append(f"  - flags: " + ", ".join(f"{k} x{v}" for k, v in s["quality_flags"].items()))
+            lines.append("  - flags: " +", ".join(f"{k} x{v}" for k, v in s["quality_flags"].items()))
     lines += ["", "## Rejected rows", ""]
     if report["parse_errors"]:
         lines += [f"- `{e['source_event_id']}`: {e['error']}" for e in report["parse_errors"]]

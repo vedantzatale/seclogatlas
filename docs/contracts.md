@@ -1,4 +1,6 @@
-# Frozen Contracts (schema v1.0.0)
+# Frozen Contracts (schema v1.2.0)
+
+**Changes:** 1.1.0 added event `multiplicity`, duplicate-collapsed raw references and `TIMEZONE_ASSUMED`. 1.2.0 added to `DetectionSignal`: `category` (security / data_quality), `title`, `config_hash`, `window`, `threshold` and `matched_features`. `created_at` = the event time at which the detection became true, so reruns are identical.
 
 Code: `seclog_atlas/contracts/`. Tests: `seclog_atlas/contracts/tests/test_contracts.py`.
 Every model forbids unknown fields. Changing a contract means: bump `SCHEMA_VERSION`, update this file, and add an entry to `BUILD_LOG.md`.
@@ -19,7 +21,7 @@ Every model forbids unknown fields. Changing a contract means: bump `SCHEMA_VERS
 | Workstream | Contract | Key guarantees |
 |---|---|---|
 | P1 Data | `NormalizedEvent`, `RawEventReference`, `ParseErrorRecord`, `SourceCoverageRecord` | Provenance-bound IDs; immutable events; malformed rows become `ParseErrorRecord`, never dropped |
-| P2 Detection | `DetectionSignal` | Cites ≥1 valid event ID; rules carry no score; anomaly scores are labelled *uncalibrated* |
+| P2 Detection | `DetectionSignal` | Cites ≥1 valid event ID; rules carry no score; anomaly scores are labelled *uncalibrated*; every signal records config hash, time window and matched features |
 | P3 Graph/Hypotheses | `GraphNode`, `GraphEdge`, `IncidentHypothesis`, `EvidenceGap` | Event nodes link to their source record; observed edges need provenance; inferred edges need a reason and producer; hypotheses can only cite their own events |
 | P2 Confidence | `ConfidenceAssessment` | A heuristic score **cannot** carry a probability; a calibrated score needs a calibration version; an abstention needs a reason |
 | P4 Selector | `QuerySpec`, `QueryRequest`, `QueryExecution` | Requests are validated against a finite catalog; predicted impact declares `expected_information_gain` vs `heuristic_proxy`; `ZERO_RESULTS` ≠ `SOURCE_UNAVAILABLE` |

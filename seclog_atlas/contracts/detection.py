@@ -9,17 +9,22 @@ from __future__ import annotations
 
 import re
 from enum import Enum
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 from pydantic import ConfigDict, Field, model_validator
 
-from seclog_atlas.contracts.common import EVENT_ID_PATTERN, ContractModel, UtcDatetime, stable_hash
+from seclog_atlas.contracts.common import EVENT_ID_PATTERN, ContractModel, TimeWindow, UtcDatetime, stable_hash
 
 
 class DetectorType(str, Enum):
     RULE = "rule"
     ANOMALY_MODEL = "anomaly_model"
     CORRELATION = "correlation"
+
+
+class SignalCategory(str, Enum):
+    SECURITY = "security"
+    DATA_QUALITY = "data_quality"   # telemetry problems; excluded from security predictions (FR-13)
 
 
 class Severity(str, Enum):
@@ -34,19 +39,28 @@ class SignalScoreType(str, Enum):
     ANOMALY_SCORE = "uncalibrated_anomaly_score"  # higher = more anomalous; NOT a probability
 
 
+FeatureValue = Union[float, int, str, bool, None]
+
+
 class DetectionSignal(ContractModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     signal_id: str = Field(..., pattern=r"^SIG-[0-9a-f]{16}$")
     detector_type: DetectorType
+    category: SignalCategory = SignalCategory.SECURITY
     detector_id: str = Field(..., min_length=1, description="rule_id or model name")
     detector_version: str = Field(..., min_length=1, description="Rule config or model version")
+    config_hash: str = Field(..., min_length=8, description="Hash of the full detection config used")
+    title: str = Field(..., min_length=1)
     event_ids: Tuple[str, ...] = Field(..., min_length=1)
     entity_ids: Tuple[str, ...] = ()
+    window: TimeWindow = Field(..., description="Time span covered by the cited evidence")
     severity: Severity
     score_type: SignalScoreType
     score: Optional[float] = None
-    reason: str = Field(..., min_length=1)
+    threshold: Optional[float] = None
+    reason: str = Field(..., min_length=1, description="Plain-language explanation (NFR-03)")
+    matched_features: Dict[str, FeatureValue] = Field(default_factory=dict)
     created_at: UtcDatetime
 
     @model_validator(mode="after")

@@ -51,6 +51,8 @@ seclog_atlas/
   contracts/          frozen cross-module schemas (v1.1.0)
   ingestion/          LANL parsers, timestamps, pipeline, quality report
   storage/            SQLite event store; separate evaluation-only label store
+  detection/          rules R001-R008, leakage-safe features, Isolation Forest (docs/detection.md)
+configs/              detection.yaml (all thresholds; hash recorded on every detection)
   evaluation/         evaluation-only code (labels); online code must not import it
   next_best_evidence/ legacy selector prototype; replaced in Milestone 8
 scripts/              command-line tools
@@ -61,4 +63,4 @@ tests/                cross-module and CLI tests
 
 ## Documentation
 
-[AUDIT](docs/AUDIT.md) · [Contracts](docs/contracts.md) · [Data dictionary](docs/data-dictionary.md) · [Roadmap](docs/ROADMAP.md) · [Build log](docs/BUILD_LOG.md)
+[AUDIT](docs/AUDIT.md) · [Contracts](docs/contracts.md) · [Data dictionary](docs/data-dictionary.md) · [Detection](docs/detection.md) · [Roadmap](docs/ROADMAP.md) · [Build log](docs/BUILD_LOG.md)

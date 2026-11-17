@@ -1,0 +1,72 @@
+# SecLog Atlas detection configuration (NFR-08).
+# Every value here can be changed without code changes; the SHA-256 of the merged
+# config is recorded on every detection as config_hash.
+# Defaults follow the sponsor design (Deliverables §4.3.2, §4.3.3).
+
+version: m3-detection-1.0.0
+
+auth:
+  # LANL records LogOff separately; it carries no authentication decision.
+  exclude_actions: [auth_logoff]
+
+rules:
+  R001:   # repeated failures
+    enabled: true
+    min_failures: 5
+    window_seconds: 600
+    severity: medium
+  R002:   # success after consecutive failures
+    enabled: true
+    min_consecutive_failures: 3
+    window_seconds: 1800
+    severity: high
+  R003:   # rare user-to-host access
+    enabled: true
+    min_user_history: 20
+    severity: low
+  R004:   # authentication burst
+    enabled: true
+    window_seconds: 600
+    min_events: 30
+    training_multiplier: 2.0
+    severity: low
+  R005:   # multi-host access
+    enabled: true
+    window_seconds: 1800
+    min_hosts: 4
+    training_multiplier: 1.5
+    severity: medium
+  R006:   # telemetry quality (data-quality evidence)
+    enabled: true
+    bucket_seconds: 3600
+    min_events: 10
+    bad_fraction: 0.30
+    parse_quality_below: 0.7
+    severity: info
+    max_cited_events: 100
+  R007:   # telemetry gap (data-quality evidence)
+    enabled: true
+    max_silence_seconds: 3600
+    severity: info
+  R008:   # password spray: one source failing against many accounts (CR-01)
+    enabled: true
+    window_seconds: 1800
+    min_users: 5
+    severity: medium
+
+features:
+  window_seconds: 600
+  # Hour-of-day is meaningless for LANL relative timestamps; set false for LANL runs.
+  use_hour_of_day: true
+
+anomaly:
+  n_estimators: 200
+  max_samples: auto
+  random_state: 42
+  severity: medium
+  explanation_top_k: 3
+
+threshold:
+  policy: auto        # auto | max_f1 | quantile | fixed ; auto = max_f1 if validation has positives, else quantile
+  quantile: 0.99
+  fixed: null
