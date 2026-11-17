@@ -150,4 +150,14 @@ The running record of what was built, why, and how it was verified. Newest entri
 
 **Not done here (by plan):** train/validation/test split, B0/B1/B2, metrics, CLI scripts, synthetic demo dataset → Milestone 4. No detection quality numbers exist yet.
 
+---
+
+## LANL dataset verification (2026-11-17)
+
+**Method:** a streaming check that decompresses every file in 8 MB chunks, counts rows, records the first and last rows, and flags a gzip stream that ends before its end marker. It handles multi-member gzip. Before use, it was tested on a synthetic complete file, a truncated file (flagged correctly) and a multi-member file. It ran at below-normal CPU priority and wrote nothing to disk.
+
+**Result:** redteam (749), dns (40,821,591), flows (129,977,412) and proc (426,045,096) are complete; all four row counts match LANL's published counts. **auth is truncated**: 567,958,125 of 1,051,430,459 rows, ending mid-row at t = 2,912,142. All 749 red-team events precede t = 2,557,047, so real-data work can proceed on subsets before t ≈ 2.9 M while auth is re-downloaded. The column layout of every file was checked against real rows, which closes the Milestone 2 open item. Inventory: [data-dictionary.md](data-dictionary.md#lanl-release-inventory-stream-verified-2026-11-17).
+
+---
+
 **Next — Milestone 4 (correlation + evaluation harness):** seeded synthetic demo generator (several incidents + hard negatives, labels in a separate file); chronological, campaign-aware 50/20/30 split; shared-entity time-window correlation (B2); baselines B0 rules / B1 rules + IF / B2 correlation on identical test events; precision / recall / F1 / PR-AUC / FPR with explicit undefined handling; label-flip leakage test; run manifest; `train_detector.py`, `run_detection.py`, `run_baselines.py`.
