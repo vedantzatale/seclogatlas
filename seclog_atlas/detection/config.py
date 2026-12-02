@@ -38,6 +38,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "anomaly": {"n_estimators": 200, "max_samples": "auto", "random_state": 42, "severity": "medium",
                 "explanation_top_k": 3},
     "threshold": {"policy": "auto", "quantile": 0.99, "fixed": None},
+    "correlation": {"max_gap_seconds": 3600, "max_span_seconds": 21600, "min_detections_for_alert": 2,
+                    "alert_on_severity": "high", "entity_types": ["user", "host"], "exclude_entity_values": []},
 }
 
 
@@ -127,6 +129,15 @@ class ThresholdConfig(_Strict):
     fixed: Optional[float] = None
 
 
+class CorrelationConfig(_Strict):
+    max_gap_seconds: int = Field(..., ge=1)
+    max_span_seconds: int = Field(..., ge=1)
+    min_detections_for_alert: int = Field(..., ge=1)
+    alert_on_severity: Severity
+    entity_types: List[str] = Field(..., min_length=1)
+    exclude_entity_values: List[str] = Field(default_factory=list, description="e.g. a host every user touches")
+
+
 class DetectionConfig(_Strict):
     version: str
     auth: AuthConfig
@@ -134,6 +145,7 @@ class DetectionConfig(_Strict):
     features: FeaturesConfig
     anomaly: AnomalyConfig
     threshold: ThresholdConfig
+    correlation: CorrelationConfig
 
     @property
     def config_hash(self) -> str:

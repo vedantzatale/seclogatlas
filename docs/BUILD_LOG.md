@@ -161,3 +161,40 @@ The running record of what was built, why, and how it was verified. Newest entri
 ---
 
 **Next — Milestone 4 (correlation + evaluation harness):** seeded synthetic demo generator (several incidents + hard negatives, labels in a separate file); chronological, campaign-aware 50/20/30 split; shared-entity time-window correlation (B2); baselines B0 rules / B1 rules + IF / B2 correlation on identical test events; precision / recall / F1 / PR-AUC / FPR with explicit undefined handling; label-flip leakage test; run manifest; `train_detector.py`, `run_detection.py`, `run_baselines.py`.
+
+---
+
+## Milestone 4 — Correlation and evaluation harness (2026-12-02)
+
+**Requirements:** FR-18, FR-19, NFR-01, NFR-02; TC-09, TC-11, TC-12, TC-14, TC-15. **Branch:** `milestone-4-evaluation`. Protocol and results: [evaluation.md](evaluation.md).
+
+**Added**
+| File | Purpose |
+|---|---|
+| `seclog_atlas/detection/correlation.py` | Shared-entity time-window grouping (B2). Most recent eligible group wins; groups never merge; data-quality signals excluded; alert at ≥ 2 detections or any high severity |
+| `seclog_atlas/synthetic/demo.py` | Seeded LANL-format demo dataset: 6 incidents, hard negatives, quality cases; labels in `protected/` |
+| `seclog_atlas/evaluation/splits.py` | Chronological campaign-aware split; red-team campaigns by time gap; every boundary move recorded |
+| `seclog_atlas/evaluation/metrics.py` | Binary, group and per-incident metrics with explicit `undefined` reasons |
+| `seclog_atlas/evaluation/experiments.py` | `train_models`, label-free `BaselineContext`, B0/B1/B2 registry (`register_baseline` for FR-32), export, run manifest with git commit |
+| `seclog_atlas/evaluation/labels.py` | + generator `labels.csv` loader; `attack_events` unifies all label sources |
+| `scripts/generate_demo_data.py`, `train_detector.py`, `run_detection.py`, `run_baselines.py` | UC-02 to UC-04 CLIs; `run_detection` uses no labels and refuses a stale model |
+| `configs/detection.yaml` | + `correlation` section |
+| `docs/evaluation.md` | Protocol, dataset design, results |
+
+**Contract change 1.2.0 → 1.3.0:** `CorrelationGroup`, `CorrelationLink`.
+
+**Design decisions**
+- **Baselines get no labels.** The label-flip test (TC-09) shows that flipping every test label leaves the threshold and all predictions identical, while the metrics change.
+- **Same population for every baseline:** test-split authentication decisions.
+- **Labels decide campaigns, not the split ratio.** Boundaries move only to keep campaigns whole, and each move is recorded in `split.boundaries`.
+- **Pilot adjustment, disclosed:** INC-002 was moved from day 3 to day 7 after the first pilot, because validation then held only the hard low-and-slow incident and produced a degenerate threshold. Test incidents were unchanged.
+
+**Results (synthetic, seed 7; not real-world performance):** F1 B0 0.533, B1 0.605, B2 0.725; PR-AUC 0.473 / 0.622 / 0.682. Low-and-slow guessing (INC-005) is essentially undetected by all three (1/10, 1/10, 0/10). Full tables are in [evaluation.md](evaluation.md).
+
+**Verified:** pyflakes clean. `python -m pytest -q` → **203 passed** in 59.5 s (34 new: correlation 10, generator 4, splits 5, metrics 4, experiments 9, CLI 2). One new test was initially wrong (it assumed a campaign over events 40–80 would collapse the split; the algorithm correctly kept all three splits non-empty). It was corrected to cover both cut points, and the original case is now asserted to succeed.
+
+**Open**
+- Experiments ingest in memory. That suits the demo (12.7k rows) but not multi-million-row LANL subsets, which need the SQLite store path (Milestone 12).
+- `auth.txt.gz` is still truncated; re-download pending.
+
+**Next — Milestone 5 (temporal entity-evidence graph):** NetworkX graph from events and signals with typed nodes and edges (OBSERVED_ON, PERFORMED_BY, COMMUNICATED_WITH, TEMPORALLY_PRECEDES, DERIVED_FROM), observed vs. inferred edges with reasons, provenance on every node, bounded time-respecting expansion from detection seeds, path reconstruction checked against the scenario order (TC-16), incident grouping with detection and event IDs (FR-25), versioned graph snapshots.

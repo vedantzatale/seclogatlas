@@ -70,3 +70,11 @@ threshold:
   policy: auto        # auto | max_f1 | quantile | fixed ; auto = max_f1 if validation has positives, else quantile
   quantile: 0.99
   fixed: null
+
+correlation:          # conventional time-window correlation, baseline B2 (FR-18)
+  max_gap_seconds: 3600           # join the latest open group if its last detection is this recent
+  max_span_seconds: 21600         # ...and the group would not span longer than this
+  min_detections_for_alert: 2
+  alert_on_severity: high         # a single detection of this severity alerts on its own
+  entity_types: [user, host]      # entity kinds that can link detections
+  exclude_entity_values: []       # e.g. ["host:C586"] for a host every user touches

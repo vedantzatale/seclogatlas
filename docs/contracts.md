@@ -1,4 +1,6 @@
-# Frozen Contracts (schema v1.2.0)
+# Frozen Contracts (schema v1.3.0)
+
+**1.3.0:** added `CorrelationGroup` and `CorrelationLink` (B2 output). Each link records which shared entity joined a signal to its group and the time gap; every group carries the "co-occurrence is not causation" note.
 
 **Changes:** 1.1.0 added event `multiplicity`, duplicate-collapsed raw references and `TIMEZONE_ASSUMED`. 1.2.0 added to `DetectionSignal`: `category` (security / data_quality), `title`, `config_hash`, `window`, `threshold` and `matched_features`. `created_at` = the event time at which the detection became true, so reruns are identical.
 

@@ -20,6 +20,7 @@ from seclog_atlas.detection.anomaly_detector import (
 )
 from seclog_atlas.detection.auth import sanitize_events
 from seclog_atlas.detection.config import DetectionConfig, load_config
+from seclog_atlas.detection.correlation import correlate_detections
 from seclog_atlas.detection.features import (
     FeatureTable,
     extract_entity_window_features,
@@ -29,7 +30,7 @@ from seclog_atlas.detection.rules import RuleBaseline, detect_rule_matches, fit_
 
 __all__ = [
     "AnomalyDetector", "DetectionConfig", "FeatureTable", "RuleBaseline", "SchemaMismatchError",
-    "anomaly_signals", "build_model_card", "detect_rule_matches", "explain", "extract_entity_window_features",
+    "anomaly_signals", "build_model_card", "correlate_detections", "detect_rule_matches", "explain", "extract_entity_window_features",
     "extract_event_features", "fit_detector", "fit_rule_baseline", "load_config", "load_detector",
     "render_model_card", "sanitize_events", "save_detector", "score", "select_threshold", "set_threshold",
 ]
