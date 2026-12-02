@@ -35,6 +35,15 @@ python scripts/prepare_lanl_subset.py --lanl-dir <folder with auth.txt.gz ...> -
 python scripts/ingest.py --manifest data/lanl/day2/dataset_manifest.json --out outputs/day2 --labels
 ```
 
+Detection and baseline workflow on the synthetic demo dataset (protocol and results: [docs/evaluation.md](docs/evaluation.md)):
+
+```powershell
+python scripts/generate_demo_data.py --out data/demo --seed 7
+python scripts/train_detector.py --manifest data/demo/dataset_manifest.json --out outputs/models
+python scripts/run_detection.py --manifest data/demo/dataset_manifest.json --model outputs/models --correlate --out outputs/detection
+python scripts/run_baselines.py --manifest data/demo/dataset_manifest.json --out outputs/baselines
+```
+
 ## Data
 
 | Dataset | Where | In git? |
@@ -53,7 +62,8 @@ seclog_atlas/
   storage/            SQLite event store; separate evaluation-only label store
   detection/          rules R001-R008, leakage-safe features, Isolation Forest (docs/detection.md)
 configs/              detection.yaml (all thresholds; hash recorded on every detection)
-  evaluation/         evaluation-only code (labels); online code must not import it
+  evaluation/         evaluation-only: labels, campaign-aware splits, metrics, baselines B0-B2
+  synthetic/          seeded demo dataset generator (LANL format, labels in protected/)
   next_best_evidence/ legacy selector prototype; replaced in Milestone 8
 scripts/              command-line tools
 data/fixtures/        committed controlled scenarios
@@ -63,4 +73,4 @@ tests/                cross-module and CLI tests
 
 ## Documentation
 
-[AUDIT](docs/AUDIT.md) · [Contracts](docs/contracts.md) · [Data dictionary](docs/data-dictionary.md) · [Detection](docs/detection.md) · [Roadmap](docs/ROADMAP.md) · [Build log](docs/BUILD_LOG.md)
+[AUDIT](docs/AUDIT.md) · [Contracts](docs/contracts.md) · [Data dictionary](docs/data-dictionary.md) · [Detection](docs/detection.md) · [Evaluation](docs/evaluation.md) · [Roadmap](docs/ROADMAP.md) · [Build log](docs/BUILD_LOG.md)

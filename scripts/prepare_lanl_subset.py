@@ -136,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         "observation_window_seconds": [args.start, args.end],
         "files": files,
         "protected_paths": ["protected/"],
+        "label_completeness": "partial",
         "subset": {
             "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
             "filter": f"{args.start} <= time <= {args.end}",

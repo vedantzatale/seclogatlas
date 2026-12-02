@@ -14,11 +14,15 @@ from seclog_atlas.contracts.common import (
     stable_hash,
 )
 from seclog_atlas.contracts.detection import (
+    CO_OCCURRENCE_NOTE,
+    CorrelationGroup,
+    CorrelationLink,
     DetectionSignal,
     DetectorType,
     Severity,
     SignalCategory,
     SignalScoreType,
+    make_group_id,
     make_signal_id,
 )
 from seclog_atlas.contracts.events import (

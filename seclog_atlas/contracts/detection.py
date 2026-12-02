@@ -80,3 +80,45 @@ class DetectionSignal(ContractModel):
 
 def make_signal_id(detector_id: str, detector_version: str, event_ids: List[str] | Tuple[str, ...]) -> str:
     return f"SIG-{stable_hash(detector_id, detector_version, *sorted(event_ids))}"
+
+
+class CorrelationLink(ContractModel):
+    """Why a signal joined its group. joined_on is None for the signal that opened the group."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    signal_id: str
+    joined_on: Optional[str] = Field(default=None, description="Shared entity key, e.g. 'user:U101@DOM1'")
+    gap_seconds: Optional[float] = Field(default=None, ge=0)
+
+
+CO_OCCURRENCE_NOTE = "Signals are grouped because they share an entity within a time window; co-occurrence is not causation."
+
+
+class CorrelationGroup(ContractModel):
+    """Conventional time-window correlation (baseline B2, FR-18)."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    group_id: str = Field(..., pattern=r"^GRP-[0-9a-f]{16}$")
+    signal_ids: Tuple[str, ...] = Field(..., min_length=1)
+    event_ids: Tuple[str, ...] = Field(..., min_length=1)
+    entity_keys: Tuple[str, ...] = ()
+    window: TimeWindow
+    links: Tuple[CorrelationLink, ...]
+    max_severity: Severity
+    alert: bool
+    alert_reason: str
+    correlator_version: str
+    config_hash: str
+    note: str = CO_OCCURRENCE_NOTE
+
+    @model_validator(mode="after")
+    def _check(self) -> "CorrelationGroup":
+        if [l.signal_id for l in self.links] != list(self.signal_ids):
+            raise ValueError("links must list every signal of the group, in order")
+        if self.links[0].joined_on is not None or any(l.joined_on is None for l in self.links[1:]):
+            raise ValueError("only the opening signal may lack a joining entity")
+        return self
+
+
+def make_group_id(signal_ids: List[str] | Tuple[str, ...]) -> str:
+    return f"GRP-{stable_hash(*signal_ids)}"

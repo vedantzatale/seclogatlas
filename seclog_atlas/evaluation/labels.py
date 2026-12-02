@@ -10,6 +10,7 @@ match no label are 'unknown', never 'benign'.
 
 from __future__ import annotations
 
+import csv
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -64,6 +65,22 @@ def load_scenario_labels(
     return labels
 
 
+def load_label_csv(
+    path: Path, manifest: DatasetManifest, raw_references: Iterable[RawEventReference],
+) -> List[EvaluationLabel]:
+    """Generator labels: source_event_id,incident_id,kind (one row per attack row)."""
+    to_event: Dict[str, Optional[str]] = {r.source_event_id: r.event_id for r in raw_references}
+    labels: List[EvaluationLabel] = []
+    with path.open(encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            labels.append(EvaluationLabel(
+                dataset_id=manifest.dataset_id, label_source="generator", label=f"attack:{row['kind']}",
+                event_id=to_event.get(row["source_event_id"]),
+                match_key={"source_event_id": row["source_event_id"], "incident_id": row["incident_id"]},
+            ))
+    return labels
+
+
 def load_dataset_labels(
     manifest: DatasetManifest, events: List[NormalizedEvent], raw_references: List[RawEventReference],
 ) -> List[EvaluationLabel]:
@@ -72,8 +89,28 @@ def load_dataset_labels(
         root = manifest.resolve(protected)
         redteam = root / "redteam.txt"
         scenario = root / "scenario.json"
+        label_csv = root / "labels.csv"
         if redteam.exists():
             labels += load_lanl_redteam(redteam, manifest, events)
         if scenario.exists():
             labels += load_scenario_labels(scenario, manifest, raw_references)
+        if label_csv.exists():
+            labels += load_label_csv(label_csv, manifest, raw_references)
     return labels
+
+
+def attack_events(labels: Iterable[EvaluationLabel]) -> Dict[str, str]:
+    """
+    event_id -> incident/campaign key for every attack-labelled event, across label sources.
+    LANL red-team rows carry no incident ID; they are keyed 'redteam' and grouped into
+    campaigns later by time (see splits.campaigns_from_attacks).
+    """
+    out: Dict[str, str] = {}
+    for label in labels:
+        if label.event_id is None:
+            continue
+        if label.label_source == "lanl_redteam":
+            out[label.event_id] = "redteam"
+        elif label.label.startswith("attack"):
+            out[label.event_id] = label.match_key.get("incident_id") or label.label_source
+    return out

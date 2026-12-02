@@ -14,3 +14,4 @@ experiments/results/
 *.parquet
 *.sqlite
 *.db
+data/demo/
