@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+from functools import lru_cache
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 from seclog_atlas.contracts import CORE_FIELDS, EventOutcome, NormalizedEvent, QualityCode, SourceType
@@ -39,13 +40,19 @@ def sanitize_events(events: Iterable[NormalizedEvent]) -> Tuple[List[NormalizedE
 
 def sanitize_event(event: NormalizedEvent) -> Tuple[NormalizedEvent, Optional[str]]:
     """One-event form of sanitize_events, for streamed detection."""
-    leaked = [k for k in event.raw_attributes if LABEL_LIKE_KEY.match(k)]
+    leaked = _label_like_keys(tuple(event.raw_attributes))
     if not leaked:
         return event, None
     message = f"{event.event_id}: dropped label-like raw attributes {sorted(leaked)}"
     log.warning(message)
     attrs = {k: v for k, v in event.raw_attributes.items() if k not in leaked}
     return event.model_copy(update={"raw_attributes": attrs}), message
+
+
+@lru_cache(maxsize=1024)
+def _label_like_keys(keys: Tuple[str, ...]) -> Tuple[str, ...]:
+    """Sources repeat the same attribute names on every row, so the regex runs once per key set."""
+    return tuple(k for k in keys if LABEL_LIKE_KEY.match(k))
 
 
 def auth_decisions(events: Iterable[NormalizedEvent], config: DetectionConfig) -> List[NormalizedEvent]:

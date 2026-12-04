@@ -25,8 +25,11 @@ from pathlib import Path
 from typing import Iterable, Iterator, List, Optional, Sequence
 
 from seclog_atlas.contracts import (
+    EventOutcome,
     NormalizedEvent,
     ParseErrorRecord,
+    QualityCode,
+    QualityFlag,
     RawEventReference,
     SourceCoverageRecord,
     SourceType,
@@ -142,6 +145,47 @@ def _row_event(row: tuple) -> NormalizedEvent:
                 host_id=host, src_host_id=src, dst_host_id=dst, user_id=user, target_user_id=target,
                 event_action=action, outcome=outcome, multiplicity=multiplicity)
     return NormalizedEvent.model_validate(data)
+
+
+_OPTIONAL_DEFAULTS = {name: f.default for name, f in NormalizedEvent.model_fields.items()
+                      if not f.is_required() and f.default_factory is None}
+_EVENT_FIELDS = tuple(NormalizedEvent.model_fields)
+_EVENT_FIELD_SET = frozenset(_EVENT_FIELDS)
+_FLAG_FIELD_SET = frozenset(QualityFlag.model_fields)
+
+
+def _trusted(cls, values: dict, fields_set: frozenset):
+    """What BaseModel.model_construct does, without its per-field Python loop (hot path only)."""
+    obj = cls.__new__(cls)
+    object.__setattr__(obj, "__dict__", values)
+    object.__setattr__(obj, "__pydantic_fields_set__", set(fields_set))
+    object.__setattr__(obj, "__pydantic_extra__", None)
+    object.__setattr__(obj, "__pydantic_private__", None)
+    return obj
+
+
+def _row_event_trusted(row: tuple) -> NormalizedEvent:
+    """
+    Bulk read path: rebuild without re-validating. Every stored row was validated
+    as a NormalizedEvent when written, and the streamed-vs-in-memory equality tests
+    check that the objects are identical. About 2x faster than _row_event.
+    """
+    (event_id, dataset_id, source_type, source_event_id, time_us, ingest_us, host, src, dst, user, target,
+     action, outcome, multiplicity, extra) = row
+    values = dict(_OPTIONAL_DEFAULTS)
+    data = json.loads(extra)
+    flags = data.pop("quality_flags", ())
+    values.update(data)
+    values.update(
+        event_id=event_id, dataset_id=dataset_id, source_type=SourceType(source_type),
+        source_event_id=source_event_id, event_time=_from_us(time_us), ingest_time=_from_us(ingest_us),
+        host_id=host, src_host_id=src, dst_host_id=dst, user_id=user, target_user_id=target,
+        event_action=action, outcome=EventOutcome(outcome), multiplicity=multiplicity,
+        raw_attributes=data.get("raw_attributes", {}),
+        quality_flags=tuple(_trusted(QualityFlag, {"code": QualityCode(f["code"]), "field": f.get("field"),
+                                                   "detail": f.get("detail")}, _FLAG_FIELD_SET) for f in flags),
+    )
+    return _trusted(NormalizedEvent, {name: values[name] for name in _EVENT_FIELDS}, _EVENT_FIELD_SET)
 
 
 def _row_ref(row: tuple) -> RawEventReference:
@@ -337,7 +381,7 @@ class EventStore:
         cursor = self._conn.cursor()
         cursor.arraysize = 5000
         for row in cursor.execute(sql + " " + _ORDER, params):
-            yield _row_event(row)
+            yield _row_event_trusted(row)
 
     # ---- time queries used by the streamed experiment's split ---------------
 

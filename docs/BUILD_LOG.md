@@ -198,3 +198,48 @@ The running record of what was built, why, and how it was verified. Newest entri
 - `auth.txt.gz` is still truncated; re-download pending.
 
 **Next — Milestone 5 (temporal entity-evidence graph):** NetworkX graph from events and signals with typed nodes and edges (OBSERVED_ON, PERFORMED_BY, COMMUNICATED_WITH, TEMPORALLY_PRECEDES, DERIVED_FROM), observed vs. inferred edges with reasons, provenance on every node, bounded time-respecting expansion from detection seeds, path reconstruction checked against the scenario order (TC-16), incident grouping with detection and event IDs (FR-25), versioned graph snapshots.
+
+---
+
+## Re-plan — real data brought forward (2026-12-04)
+
+The user asked why nothing ran on real data yet. Honest answer: I had sequenced the LANL run last (old Milestone 12). That was the wrong order, since the sponsor MVP (D-10) is a LANL evaluation and scale was the largest unknown. Measured on the old code:
+
+| Measurement | Value |
+|---|---|
+| LANL auth volume | ~16–17 M rows/day (median 597,625 rows/hour) |
+| Memory per event, in-memory pipeline | ~4.1 KB, so one day needs ~70 GB against 16 GB RAM |
+| Real 30-min slice (346,180 rows), old code | ingest 82 s (4,200 rows/s), baselines 75 s, **FPR ~8 % (4,569 alerts in 9 min of test data)** |
+
+Decision (user: "it should run smoothly in the demonstration … the stats are important … works best for this laptop but we can easily scale"): real data becomes Milestone 5, the graph moves to 6, and every later milestone runs on both the demo and LANL. One code path, with a resource profile (`laptop` / `scale`) as the only difference.
+
+## Milestone 5 — Real data at laptop scale (in progress)
+
+**Branch:** `milestone-5-real-data`. **Machine:** 2 cores / 4 threads, 16 GB RAM, LANL and outputs on E:.
+
+**Step 1 — streaming ingestion (commit d154fe8)**
+| File | Change |
+|---|---|
+| `ingestion/pipeline.py` | `stream_rows` is the single row processor for both paths. `ingest_to_store` loads in batches; memory = batch + duplicate window. Duplicates are collapsed within a sliding window (exact for time-sorted files); rows repeating further apart are kept, never dropped |
+| `storage/event_store.py` | Compact layout: queried fields as columns, the rest as compact JSON; raw references as columns with 32-byte digests. Load status `loading` → `complete`, so a crashed load is detectable. Secondary indexes rebuilt after the load |
+| `ingestion/quality.py` | Constant-memory `QualityAccumulator` |
+| `evaluation/labels.py` | Red-team file read first, then one streaming pass over events (no full index) |
+| `scripts/ingest.py` | Streaming path; `--no-jsonl`; `ingest_stats.json` with rows/s and peak memory |
+
+Same 346,180-row slice: 11,939 rows/s (2.8×), store 310 MB (was 642 MB + 298 MB JSONL).
+
+**Step 2 — streamed detection and evaluation (commit d13a399)**
+- Rules, rule baseline and features are now one-event-at-a-time engines (`AuthRuleEngine`, `QualityRule`, `GapRule`, `RuleBaselineFitter`, `EventFeatureExtractor`). The list APIs drive the same engines.
+- **Bug fixed:** R002 kept pending failures forever for accounts that never succeed (unbounded on LANL). They are now pruned to the rule window, with identical results.
+- The split works on a `Timeline`; for the store, cut times are computed in SQL.
+- `evaluation/streaming.py`: pass 1 fits the rule baseline on the training window. Pass 2 runs rules and features, fits the Isolation Forest at the train|validation cut (seeded reservoir sample above `train_sample_max`), picks the threshold at the validation|test cut and scores test rows in chunks. Population IDs go to disk; results are numpy arrays.
+- `run_baselines.py --store DIR --profile laptop|scale`; `resources.json`.
+- **Equivalence verified:** on the full demo, the streamed run reproduces the in-memory harness byte for byte (`summary.json`, `predictions.csv`, metrics, groups), including through the CLIs.
+- Real slice: 7,531 events/s detection, peak 1.8 GB (the 30-min slice fits entirely inside the 30-min rule windows).
+
+**Step 3 — full LANL day 8 (19,374,688 auth rows, 273 red-team rows)**
+- Memory bounded: **717 MB peak** for the whole day.
+- **Found:** throughput fell to 1,345 rows/s (4 h, mostly waiting on disk). Cause: the random-hash `event_id` primary key, and the raw-reference key (lexicographically scattered), were maintained on every insert once the 17.5 GB database exceeded the cache. Fix (commit 52d1714, store layout `store-3`): both are unique indexes, dropped during a streamed load and rebuilt once at the end. Older stores are refused with a clear message.
+- Labels: 261 of 273 red-team rows matched an auth event; the 12 unmatched rows are reported, not dropped.
+
+Tests: 219 passing.

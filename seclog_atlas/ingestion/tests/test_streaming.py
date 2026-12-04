@@ -7,6 +7,7 @@ import sqlite3
 
 import pytest
 
+from seclog_atlas.contracts import NormalizedEvent
 from seclog_atlas.evaluation.labels import load_dataset_labels
 from seclog_atlas.ingestion import DatasetManifest, build_quality_report, ingest_dataset, ingest_to_store, quality_report
 from seclog_atlas.ingestion.tests.conftest import FIXTURE_MANIFEST, INGEST_TIME
@@ -71,6 +72,16 @@ def test_labels_from_store_streams_match_in_memory_labels(tmp_path, demo_manifes
                                        lambda: store.iter_raw_references(demo_manifest.dataset_id))
     assert streamed == load_dataset_labels(demo_manifest, expected.events, expected.raw_references)
     assert sum(1 for l in streamed if l.event_id) == 13          # a 4-day demo holds only INC-001
+
+
+def test_trusted_bulk_read_equals_validated_read(tmp_path, demo_manifest):
+    """iter_events skips re-validation for speed; every object must equal a validated rebuild."""
+    store, _ = _stream(demo_manifest, tmp_path / "s.sqlite")
+    with store:
+        events = list(store.iter_events(demo_manifest.dataset_id))
+        assert events and all(store.get_event(e.event_id) == e for e in events)
+        assert all(NormalizedEvent.model_validate(e.model_dump()) == e for e in events)
+        assert any(e.quality_flags for e in events) and any(e.multiplicity > 1 for e in events)
 
 
 def test_interrupted_load_stays_marked_loading(tmp_path, demo_manifest):
