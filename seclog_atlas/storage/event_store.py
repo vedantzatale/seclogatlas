@@ -33,7 +33,7 @@ from seclog_atlas.contracts import (
     TimeWindow,
 )
 
-STORE_SCHEMA = "store-2"
+STORE_SCHEMA = "store-3"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _SOURCE_RANK = {s: i for i, s in enumerate(SourceType)}
 
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS dataset_manifest (
     status TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS normalized_event (
-    event_id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL,
     dataset_id TEXT NOT NULL,
     source_type TEXT NOT NULL,
     source_rank INTEGER NOT NULL,
@@ -69,9 +69,8 @@ CREATE TABLE IF NOT EXISTS raw_event_reference (
     line_number INTEGER NOT NULL,
     raw_sha256 BLOB NOT NULL,
     status TEXT NOT NULL,
-    event_id TEXT,
-    PRIMARY KEY (dataset_id, source_event_id)
-) WITHOUT ROWID;
+    event_id TEXT
+);
 CREATE TABLE IF NOT EXISTS parse_error (
     dataset_id TEXT NOT NULL,
     source_event_id TEXT NOT NULL,
@@ -87,6 +86,11 @@ CREATE TABLE IF NOT EXISTS source_coverage (
 """
 
 _INDEXES = {
+    # Unique keys are indexes, not table keys, so a bulk load can drop them and rebuild
+    # them in one sorted pass. Maintaining a random-hash key per insert made a 20M-row
+    # LANL day disk-bound (about 4 h instead of about 30 min).
+    "ux_event_id": "UNIQUE normalized_event(event_id)",
+    "ux_raw_ref": "UNIQUE raw_event_reference(dataset_id, source_event_id)",
     "ix_event_time": "normalized_event(dataset_id, event_time_us, source_rank, line_number)",
     "ix_event_host": "normalized_event(host_id, event_time_us)",
     "ix_event_src": "normalized_event(src_host_id, event_time_us)",
@@ -160,13 +164,20 @@ class EventStore:
 
     def _check_format(self) -> None:
         tables = {r[0] for r in self._conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "normalized_event" in tables and "store_info" not in tables:
+        schema = None
+        if "store_info" in tables:
+            row = self._conn.execute("SELECT value FROM store_info WHERE key = 'schema'").fetchone()
+            schema = row[0] if row else None
+        if "normalized_event" in tables and schema != STORE_SCHEMA:
             self._conn.close()
-            raise StoreFormatError(f"{self.path} uses an older store layout; delete it and re-ingest")
+            raise StoreFormatError(f"{self.path} uses store layout {schema or 'store-1'}, this code needs "
+                                   f"{STORE_SCHEMA}; delete it and re-ingest")
 
     def _create_indexes(self) -> None:
         for name, target in _INDEXES.items():
-            self._conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {target}")
+            _, unique, target = target.rpartition("UNIQUE ")
+            kind = "UNIQUE INDEX" if unique else "INDEX"
+            self._conn.execute(f"CREATE {kind} IF NOT EXISTS {name} ON {target}")
 
     def close(self) -> None:
         self._conn.close()

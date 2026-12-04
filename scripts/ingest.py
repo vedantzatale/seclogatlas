@@ -57,7 +57,8 @@ def main(argv: list[str] | None = None) -> int:
     with EventStore(out / "events.sqlite") as store:
         summary = ingest_to_store(manifest, store, ingest_time, batch_size=args.batch_size,
                                   dedupe_window=args.dedupe_window,
-                                  progress=lambda n: print(f"  ... {n:,} rows", flush=True))
+                                  progress=lambda n: print(f"  ... {n:,} rows  {datetime.now():%H:%M:%S}",
+                                                           flush=True))
         if not args.no_jsonl:
             write_events_jsonl(out / "events.jsonl", store.iter_events(manifest.dataset_id))
         write_jsonl(out / "parse_errors.jsonl", store.parse_errors(manifest.dataset_id))
