@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import sklearn
@@ -258,12 +258,12 @@ def summary(result: ExperimentResult) -> Dict:
         "label_completeness": result.label_completeness,
         "label_caveat": caveat,
         "population": "test-split authentication decisions (LogOff excluded)",
-        "population_rows": len(result.population),
-        "population_positives": int(sum(result.y)),
-        "prevalence": round(sum(result.y) / len(result.y), 6) if result.y else None,
+        "population_rows": len(result.y),
+        "population_positives": int(np.sum(result.y)),
+        "prevalence": round(int(np.sum(result.y)) / len(result.y), 6) if len(result.y) else None,
         "split": trained.split.to_dict(),
         "threshold": {"value": trained.detector.threshold, **trained.detector.threshold_meta},
-        "baselines": registered_baselines(),
+        "baselines": {name: desc for name, desc in registered_baselines().items() if name in result.metrics},
         "metrics": result.metrics,
         "group_metrics": result.group_metrics,
         "per_incident": result.per_incident,
@@ -272,6 +272,19 @@ def summary(result: ExperimentResult) -> Dict:
                 "implementation and are not real-world performance." if result.label_completeness == "complete"
                 else "Anomaly scores are uncalibrated rankings, not probabilities.",
     }
+
+
+def _prediction_rows(result) -> Iterator[list]:
+    """(event, label, incident, pred/score per baseline) for in-memory or streamed results."""
+    names = list(result.predictions)
+    if hasattr(result, "population_ids"):          # streamed: arrays indexed by population position
+        for i, e in enumerate(result.population_ids()):
+            yield [e, int(result.y[i]), result.attacks_in_test.get(e, "")] + \
+                  [v for n in names for v in (int(result.predictions[n][i]), f"{result.scores[n][i]:.6f}")]
+    else:
+        for e, label in zip(result.population, result.y):
+            yield [e, label, result.attacks_in_test.get(e, "")] + \
+                  [v for n in names for v in (result.predictions[n][e], f"{result.scores[n][e]:.6f}")]
 
 
 def export_results(result: ExperimentResult, out_dir: Path | str) -> Dict[str, Path]:
@@ -284,9 +297,7 @@ def export_results(result: ExperimentResult, out_dir: Path | str) -> Dict[str, P
     with pred_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(["event_id", "label", "incident"] + [f"{n}_{k}" for n in names for k in ("pred", "score")])
-        for e, label in zip(result.population, result.y):
-            writer.writerow([e, label, result.attacks_in_test.get(e, "")] +
-                            [v for n in names for v in (result.predictions[n][e], f"{result.scores[n][e]:.6f}")])
+        writer.writerows(_prediction_rows(result))
     paths["predictions"] = pred_path
 
     for name in names:
@@ -326,6 +337,7 @@ def run_manifest(result: ExperimentResult) -> Dict:
         "split": result.trained.split.to_dict(),
         "sanitize_warnings": result.trained.sanitize_warnings,
         "timings_s": result.timings,
+        "resources": getattr(result, "resources", {}),
     }
 
 

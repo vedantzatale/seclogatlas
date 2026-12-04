@@ -83,19 +83,42 @@ def event_feature_names(config: DetectionConfig) -> Tuple[str, ...]:
 
 
 def extract_event_features(events: Sequence[NormalizedEvent], config: DetectionConfig) -> FeatureTable:
-    names = event_feature_names(config)
-    span = config.features.window_seconds
-    user_win = windows_by_key(span, tracked=("dst", "action"))
-    dst_win = windows_by_key(span, tracked=("user",))
-    user_prev: Dict[str, float] = {}
-    users_seen: Set[str] = set()
-    user_host_pairs: Set[Tuple[str, str]] = set()
-    src_dst_pairs: Set[Tuple[str, str]] = set()
-    user_hours: Dict[str, Counter] = defaultdict(Counter)
-
+    extractor = EventFeatureExtractor(config)
     rows: List[List[float]] = []
     ids: List[str] = []
     for event in chronological(auth_decisions(events, config)):
+        rows.append(extractor.row(event))
+        ids.append(event.event_id)
+    return extractor.table(ids, rows)
+
+
+class EventFeatureExtractor:
+    """
+    Leakage-safe event features, one authentication decision at a time in
+    chronological order: `row(event)` reads history strictly before the event,
+    then adds the event to history. Window state is bounded by window_seconds.
+    """
+
+    def __init__(self, config: DetectionConfig):
+        self.names = event_feature_names(config)
+        span = config.features.window_seconds
+        self.user_win = windows_by_key(span, tracked=("dst", "action"))
+        self.dst_win = windows_by_key(span, tracked=("user",))
+        self.user_prev: Dict[str, float] = {}
+        self.users_seen: Set[str] = set()
+        self.user_host_pairs: Set[Tuple[str, str]] = set()
+        self.src_dst_pairs: Set[Tuple[str, str]] = set()
+        self.user_hours: Dict[str, Counter] = defaultdict(Counter)
+
+    def table(self, ids: List[str], rows) -> FeatureTable:
+        X = np.array(rows, dtype=float) if len(rows) else np.empty((0, len(self.names)))
+        return FeatureTable("event", FEATURE_VERSION, self.names, list(ids), [(i,) for i in ids], X)
+
+    def row(self, event: NormalizedEvent) -> List[float]:
+        names = self.names
+        user_win, dst_win, user_prev = self.user_win, self.dst_win, self.user_prev
+        users_seen, user_host_pairs, src_dst_pairs, user_hours = (
+            self.users_seen, self.user_host_pairs, self.src_dst_pairs, self.user_hours)
         now = ts(event)
         user, dst, src, m = event.user_id, event.dst_host_id, event.src_host_id, event.multiplicity
         failed, succeeded = is_failure(event), is_success(event)
@@ -138,9 +161,6 @@ def extract_event_features(events: Sequence[NormalizedEvent], config: DetectionC
             "is_failure": 1.0 if failed else 0.0, "parse_quality": parse_quality(event),
             "missing_core_fields": float(missing_core_fields(event)),
         }
-        rows.append([values[n] for n in names])
-        ids.append(event.event_id)
-
         # ---- then add this event to history ----
         if user is not None:
             user_win[user].add(now, event, m, failure=failed, success=succeeded, dst=dst, action=event.event_action)
@@ -153,9 +173,7 @@ def extract_event_features(events: Sequence[NormalizedEvent], config: DetectionC
             dst_win[dst].add(now, event, m, failure=failed, user=user)
         if src and dst:
             src_dst_pairs.add((src, dst))
-
-    X = np.array(rows, dtype=float) if rows else np.empty((0, len(names)))
-    return FeatureTable("event", FEATURE_VERSION, names, ids, [(i,) for i in ids], X)
+        return [values[n] for n in names]
 
 
 def extract_entity_window_features(events: Sequence[NormalizedEvent], config: DetectionConfig) -> FeatureTable:

@@ -312,17 +312,47 @@ class EventStore:
             params.append(limit)
         return [_row_event(r) for r in self._conn.execute(sql, params)]
 
-    def iter_events(self, dataset_id: str, window: Optional[TimeWindow] = None) -> Iterator[NormalizedEvent]:
-        """Stream a dataset in ingestion order without loading it into memory."""
+    def iter_events(self, dataset_id: str, window: Optional[TimeWindow] = None,
+                    before: Optional[datetime] = None) -> Iterator[NormalizedEvent]:
+        """Stream a dataset in ingestion order without loading it into memory; `before` is exclusive."""
         sql = f"SELECT {_EVENT_COLUMNS} FROM normalized_event WHERE dataset_id = ?"
         params: list = [dataset_id]
         if window is not None:
             sql += " AND event_time_us BETWEEN ? AND ?"
             params += [_us(window.start), _us(window.end)]
+        if before is not None:
+            sql += " AND event_time_us < ?"
+            params.append(_us(before))
         cursor = self._conn.cursor()
         cursor.arraysize = 5000
         for row in cursor.execute(sql + " " + _ORDER, params):
             yield _row_event(row)
+
+    # ---- time queries used by the streamed experiment's split ---------------
+
+    def event_time_at(self, dataset_id: str, k: int) -> datetime:
+        """Time of the k-th event (0-based) in time order."""
+        row = self._conn.execute("SELECT event_time_us FROM normalized_event WHERE dataset_id = ? "
+                                 "ORDER BY event_time_us LIMIT 1 OFFSET ?", (dataset_id, k)).fetchone()
+        if row is None:
+            raise IndexError(k)
+        return _from_us(row[0])
+
+    def count_time_range(self, dataset_id: str, start: datetime, end: datetime, end_inclusive: bool) -> int:
+        op = "<=" if end_inclusive else "<"
+        return self._conn.execute(
+            f"SELECT COUNT(*) FROM normalized_event WHERE dataset_id = ? AND event_time_us >= ? "
+            f"AND event_time_us {op} ?", (dataset_id, _us(start), _us(end))).fetchone()[0]
+
+    def event_times(self, event_ids: Iterable[str]) -> dict:
+        ids = list(event_ids)
+        out = {}
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            rows = self._conn.execute(f"SELECT event_id, event_time_us FROM normalized_event WHERE event_id IN "
+                                      f"({','.join('?' * len(chunk))})", chunk)
+            out.update((e, _from_us(t)) for e, t in rows)
+        return out
 
     def raw_references_for(self, event_id: str) -> List[RawEventReference]:
         rows = self._conn.execute("SELECT * FROM raw_event_reference WHERE event_id = ? ORDER BY source_event_id",
