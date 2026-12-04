@@ -14,24 +14,29 @@ import csv
 import json
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple, Union
 
 from seclog_atlas.contracts import EvaluationLabel, NormalizedEvent, RawEventReference, SourceType
 from seclog_atlas.ingestion.manifest import DatasetManifest
 
 
 def load_lanl_redteam(path: Path, manifest: DatasetManifest, events: Iterable[NormalizedEvent]) -> List[EvaluationLabel]:
+    """Read the (small) red-team file first, then make one streaming pass over events."""
+    rows: List[Tuple[str, str, str, str]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            time_raw, user, src, dst = (part.strip() for part in line.split(","))
+            rows.append((time_raw, user, src, dst))
+    wanted = set(rows)
     index: Dict[Tuple[str, str, str, str], List[str]] = defaultdict(list)
     for event in events:
         if event.source_type == SourceType.AUTH:
             key = (event.event_time_raw, event.user_id or "", event.src_host_id or "", event.dst_host_id or "")
-            index[key].append(event.event_id)
+            if key in wanted:
+                index[key].append(event.event_id)
 
     labels: List[EvaluationLabel] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        time_raw, user, src, dst = (part.strip() for part in line.split(","))
+    for time_raw, user, src, dst in rows:
         match_key = {"time": time_raw, "user": user, "src_computer": src, "dst_computer": dst}
         matched = index.get((time_raw, user, src, dst), [])
         if not matched:
@@ -48,7 +53,9 @@ def load_scenario_labels(
 ) -> List[EvaluationLabel]:
     """Labels from a controlled scenario manifest: each expected step and the benign alternative."""
     scenario = json.loads(path.read_text(encoding="utf-8"))
-    to_event: Dict[str, Optional[str]] = {r.source_event_id: r.event_id for r in raw_references}
+    wanted = {sid for step in scenario["expected_steps"] for sid in step["source_event_ids"]}
+    wanted |= set(scenario.get("benign_alternative", {}).get("source_event_ids", []))
+    to_event = _event_ids_for(wanted, raw_references)
     labels: List[EvaluationLabel] = []
 
     def add(label: str, source_event_ids: List[str]) -> None:
@@ -69,21 +76,39 @@ def load_label_csv(
     path: Path, manifest: DatasetManifest, raw_references: Iterable[RawEventReference],
 ) -> List[EvaluationLabel]:
     """Generator labels: source_event_id,incident_id,kind (one row per attack row)."""
-    to_event: Dict[str, Optional[str]] = {r.source_event_id: r.event_id for r in raw_references}
-    labels: List[EvaluationLabel] = []
     with path.open(encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            labels.append(EvaluationLabel(
-                dataset_id=manifest.dataset_id, label_source="generator", label=f"attack:{row['kind']}",
-                event_id=to_event.get(row["source_event_id"]),
-                match_key={"source_event_id": row["source_event_id"], "incident_id": row["incident_id"]},
-            ))
-    return labels
+        rows = list(csv.DictReader(handle))
+    to_event = _event_ids_for({row["source_event_id"] for row in rows}, raw_references)
+    return [
+        EvaluationLabel(
+            dataset_id=manifest.dataset_id, label_source="generator", label=f"attack:{row['kind']}",
+            event_id=to_event.get(row["source_event_id"]),
+            match_key={"source_event_id": row["source_event_id"], "incident_id": row["incident_id"]},
+        )
+        for row in rows
+    ]
+
+
+def _event_ids_for(wanted: set, raw_references: Iterable[RawEventReference]) -> Dict[str, Optional[str]]:
+    """One streaming pass over raw references, keeping only the rows a label names."""
+    return {r.source_event_id: r.event_id for r in raw_references if r.source_event_id in wanted}
+
+
+EventSource = Union[Iterable[NormalizedEvent], Callable[[], Iterable[NormalizedEvent]]]
+RefSource = Union[Iterable[RawEventReference], Callable[[], Iterable[RawEventReference]]]
 
 
 def load_dataset_labels(
-    manifest: DatasetManifest, events: List[NormalizedEvent], raw_references: List[RawEventReference],
+    manifest: DatasetManifest, events: EventSource, raw_references: RefSource,
 ) -> List[EvaluationLabel]:
+    """
+    `events` and `raw_references` are lists, or zero-argument callables returning a
+    fresh iterator (e.g. EventStore.iter_events) so large datasets are streamed and
+    can be read more than once.
+    """
+    def fresh(source):
+        return source() if callable(source) else source
+
     labels: List[EvaluationLabel] = []
     for protected in manifest.protected_paths:
         root = manifest.resolve(protected)
@@ -91,11 +116,11 @@ def load_dataset_labels(
         scenario = root / "scenario.json"
         label_csv = root / "labels.csv"
         if redteam.exists():
-            labels += load_lanl_redteam(redteam, manifest, events)
+            labels += load_lanl_redteam(redteam, manifest, fresh(events))
         if scenario.exists():
-            labels += load_scenario_labels(scenario, manifest, raw_references)
+            labels += load_scenario_labels(scenario, manifest, fresh(raw_references))
         if label_csv.exists():
-            labels += load_label_csv(label_csv, manifest, raw_references)
+            labels += load_label_csv(label_csv, manifest, fresh(raw_references))
     return labels
 
 
