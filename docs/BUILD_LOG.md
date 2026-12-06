@@ -314,3 +314,19 @@ Brief items covered: **sequence statistics, clustering, user baselines, anomaly 
 - Remaining gap: the conventional correlator does not join INC-005's cross-source evidence (B2 catches 4 of 30). That is Milestone 7.
 
 Tests: 242 passing (5 new feature tests, including peer groups, surprisal arithmetic and the sketch's no-undercount guarantee).
+
+**Step 3 — anomaly scoring on every source**
+
+| File | Change |
+|---|---|
+| `detection/source_features.py` | Online, leakage-safe features for process starts (5), flows (10) and DNS lookups (4) (`m6-source-features-1.0.0`). Pair counters are keyed by joined strings to keep per-pair memory small on LANL |
+| `detection/anomaly_detector.py` | `rank_scores` maps each model's scores so its threshold sits at 0.5 (ranking only; decisions compare raw score with raw threshold, avoiding float ties at the boundary). Per-model titles and IDs (`iforest`, `iforest_process`, ...). `source_threshold_policy`: 99.9 % quantile when a source's validation has no labels |
+| `evaluation/experiments.py` | `fit_source_detector` per configured source; B1 = rule-cited or any model alert; summary lists per-source thresholds |
+| `evaluation/streaming.py` | `_ModelTrack` carries one model through the stream (reservoir, validation scores, chunked test scoring); the auth model is just one track. The streamed run still equals the in-memory run byte for byte |
+
+Synthetic result:
+- All-source B1 F1 0.634 → **0.741** (PR-AUC 0.516 → 0.774).
+- B2 F1 0.610 → **0.793** (PR-AUC 0.803).
+- Low-and-slow incident: 20 of its 30 events caught in B2.
+
+Tests: 242 passing.

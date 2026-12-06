@@ -27,6 +27,7 @@ from __future__ import annotations
 import random
 import time
 from collections import deque
+from functools import partial
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -42,7 +43,14 @@ from seclog_atlas.contracts import (
     SourceType,
 )
 from seclog_atlas.detection import DetectionConfig, anomaly_signals, correlate_detections, select_threshold, set_threshold
-from seclog_atlas.detection.anomaly_detector import AnomalyDetector, fit_detector
+from seclog_atlas.detection.anomaly_detector import (
+    AnomalyDetector,
+    fit_detector,
+    rank_scores,
+    source_threshold_policy,
+)
+from seclog_atlas.detection.signals import sort_signals
+from seclog_atlas.detection.source_features import SourceFeatureExtractor
 from seclog_atlas.detection.auth import sanitize_event
 from seclog_atlas.detection.correlation import SEVERITY_RANK
 from seclog_atlas.detection.features import EventFeatureExtractor
@@ -133,6 +141,87 @@ class _Reservoir:
         return sorted(self.items)
 
 
+class _ModelTrack:
+    """
+    One Isolation Forest through the stream: reservoir-sampled training rows, validation
+    scores for the threshold, chunked test scoring. Mirrors experiments.train_models /
+    fit_source_detector exactly (an optional source model with no training or validation
+    rows is skipped, as in memory).
+    """
+
+    def __init__(self, name: str, make_table: Callable, policy, profile: StreamProfile, seed: int,
+                 required: bool = False):
+        self.name, self.make_table, self.policy, self.required = name, make_table, policy, required
+        self.chunk = profile.score_chunk
+        self.sampler = _Reservoir(profile.train_sample_max, seed)
+        self.train_positives = 0
+        self.detector: Optional[AnomalyDetector] = None
+        self.val_rows: List[List[float]] = []
+        self.val_scores: List[np.ndarray] = []
+        self.val_y: List[int] = []
+        self.validation_rows = 0
+        self.test_chunk: List[Tuple[int, NormalizedEvent, List[float]]] = []
+        self.results: List[Tuple[np.ndarray, np.ndarray, np.ndarray]] = []   # (indices, rank, alert)
+
+    def add(self, phase: str, idx: int, event: NormalizedEvent, row: List[float], is_attack: bool,
+            config: DetectionConfig) -> Tuple[List[DetectionSignal], Dict[str, int]]:
+        if phase == "train":
+            if is_attack:
+                self.train_positives += 1
+            else:
+                self.sampler.add(event.event_id, row)
+        elif phase == "validation":
+            if self.detector is not None:
+                self.val_rows.append(row)
+                self.val_y.append(int(is_attack))
+                if len(self.val_rows) >= self.chunk:
+                    self._flush_validation()
+        elif self.detector is not None and idx >= 0:
+            self.test_chunk.append((idx, event, row))
+            if len(self.test_chunk) >= self.chunk:
+                return self.flush_test(config)
+        return [], {}
+
+    def fit(self, config: DetectionConfig) -> None:
+        kept = self.sampler.ordered()
+        if not kept:
+            if self.required:
+                raise ValueError("No training rows left to fit the anomaly detector")
+            return
+        self.detector = fit_detector(self.make_table([k[1] for k in kept], [k[2] for k in kept]), config)
+        self.detector.excluded_rows = self.train_positives
+
+    def _flush_validation(self) -> None:
+        if self.val_rows:
+            self.val_scores.append(-self.detector.pipeline.score_samples(np.array(self.val_rows, dtype=float)))
+            self.val_rows.clear()
+
+    def choose_threshold(self) -> None:
+        if self.detector is None:
+            return
+        self._flush_validation()
+        self.validation_rows = len(self.val_y)
+        if not self.val_y and not self.required:
+            self.detector = None                     # in memory: no validation rows -> no model
+            return
+        all_val = np.concatenate(self.val_scores) if self.val_scores else np.empty(0)
+        threshold, meta = select_threshold(all_val, self.val_y, self.policy)
+        set_threshold(self.detector, threshold, meta)
+        self.val_scores, self.val_y = [], []
+
+    def flush_test(self, config: DetectionConfig) -> Tuple[List[DetectionSignal], Dict[str, int]]:
+        if not self.test_chunk:
+            return [], {}
+        chunk, self.test_chunk = self.test_chunk, []
+        table = self.make_table([e.event_id for _, e, _ in chunk], [row for _, _, row in chunk])
+        raw = -self.detector.pipeline.score_samples(table.X)
+        idxs = np.array([i for i, _, _ in chunk], dtype=np.int64)
+        self.results.append((idxs, rank_scores(raw, self.detector.threshold), raw >= self.detector.threshold))
+        by_id = {e.event_id: e for _, e, _ in chunk}
+        return (anomaly_signals(self.detector, table, raw, by_id, config),
+                {e.event_id: i for i, e, _ in chunk})
+
+
 @dataclass
 class StreamTrained:
     split: TimeCuts
@@ -142,6 +231,7 @@ class StreamTrained:
     train_rows_seen: int
     train_rows_used: int
     sanitize_warnings: List[str]
+    source_detectors: Dict[str, AnomalyDetector] = field(default_factory=dict)
 
 
 @dataclass
@@ -220,22 +310,22 @@ def run_streaming_experiment(
     quality = QualityRule(config) if r.R006.enabled else None
     gaps = GapRule(config, baseline) if r.R007.enabled else None
     extractor = EventFeatureExtractor(config, baseline)
-    sampler = _Reservoir(profile.train_sample_max, config.anomaly.random_state)
-    train_positives = 0
-    detector: Optional[AnomalyDetector] = None
-    val_rows: List[List[float]] = []
-    val_scores: List[np.ndarray] = []
-    val_y: List[int] = []
+    source_extractor = SourceFeatureExtractor(config)
+    seed = config.anomaly.random_state
+    # one model track per Isolation Forest: authentication (required) + configured sources (optional)
+    auth_track = _ModelTrack("auth", extractor.table, config.threshold, profile, seed, required=True)
+    tracks: Dict[str, _ModelTrack] = {"auth": auth_track}
+    for source in config.anomaly.sources:
+        tracks[source] = _ModelTrack(source, partial(SourceFeatureExtractor.table, source),
+                                     source_threshold_policy(config), profile, seed)
 
     pop_path = work / "population.txt"
     pop_file = pop_path.open("w", encoding="utf-8", newline="\n")
-    pop_scores: List[Tuple[np.ndarray, np.ndarray]] = []      # (population indices, IF scores) per chunk
     pop_y: List[int] = []
     pop_src: List[int] = []
     attack_index: Dict[str, int] = {}
     recent: Dict[str, int] = {}
     recent_q: Deque[Tuple[float, str]] = deque()
-    test_chunk: List[Tuple[int, NormalizedEvent, List[float]]] = []
     signal_index: Dict[str, Tuple[int, ...]] = {}
     rule_signals: List[DetectionSignal] = []
     anomaly_sigs: List[DetectionSignal] = []
@@ -255,34 +345,10 @@ def run_streaming_experiment(
                 rule_signals.append(signal)
                 signal_index[signal.signal_id] = tuple(recent[e] for e in signal.event_ids if e in recent)
 
-    def score_rows(rows: List[List[float]]) -> np.ndarray:
-        return -detector.pipeline.score_samples(np.array(rows, dtype=float))
-
-    def fit() -> AnomalyDetector:
-        kept = sampler.ordered()
-        table = extractor.table([k[1] for k in kept], [k[2] for k in kept])
-        model = fit_detector(table, config)
-        model.excluded_rows = train_positives
-        return model
-
-    def flush_validation() -> None:
-        if val_rows:
-            val_scores.append(score_rows(val_rows))
-            val_rows.clear()
-
-    def flush_test() -> None:
-        if not test_chunk:
-            return
-        ids = [e.event_id for _, e, _ in test_chunk]
-        table = extractor.table(ids, [row for _, _, row in test_chunk])
-        scores = -detector.pipeline.score_samples(table.X)
-        pop_scores.append((np.array([i for i, _, _ in test_chunk], dtype=np.int64), scores))
-        by_id = {e.event_id: e for _, e, _ in test_chunk}
-        index_of = {e.event_id: i for i, e, _ in test_chunk}
-        for signal in anomaly_signals(detector, table, scores, by_id, config):
+    def keep_anomalies(signals: Iterable[DetectionSignal], index_of: Dict[str, int]) -> None:
+        for signal in signals:
             anomaly_sigs.append(signal)
             signal_index[signal.signal_id] = tuple(index_of[e] for e in signal.event_ids)
-        test_chunk.clear()
 
     for event in chronological_stream(store.iter_events(dataset_id)):
         event, warning = sanitize_event(event)
@@ -295,12 +361,12 @@ def run_streaming_experiment(
             progress("detect", events_seen)
         when = event.event_time
         if phase == "train" and when >= cut0:
-            detector, phase = fit(), "validation"
+            for track in tracks.values():
+                track.fit(config)
+            phase = "validation"
         if phase == "validation" and when >= cut1:
-            flush_validation()
-            all_val = np.concatenate(val_scores) if val_scores else np.empty(0)
-            threshold, meta = select_threshold(all_val, val_y, config.threshold)
-            set_threshold(detector, threshold, meta)
+            for track in tracks.values():
+                track.choose_threshold()
             phase = "test"
 
         if quality is not None:
@@ -328,32 +394,21 @@ def run_streaming_experiment(
                 recent.pop(recent_q.popleft()[1], None)
 
         keep_rules(host_engine.process(event))
+        modelled = source_extractor.row(event)
+        if modelled is not None and modelled[0] in tracks:
+            keep_anomalies(*tracks[modelled[0]].add(phase, idx, event, modelled[1], eid in attacks, config))
         if not is_decision(event):
             continue
 
         row = extractor.row(event)
-        if phase == "test":
-            test_chunk.append((idx, event, row))
-
+        keep_anomalies(*auth_track.add(phase, idx, event, row, eid in attacks, config))
         keep_rules(engine.process(event))
-
-        if phase == "train":
-            if eid in attacks:
-                train_positives += 1
-            else:
-                sampler.add(eid, row)
-        elif phase == "validation":
-            val_rows.append(row)
-            val_y.append(1 if eid in attacks else 0)
-            if len(val_rows) >= profile.score_chunk:
-                flush_validation()
-        elif len(test_chunk) >= profile.score_chunk:
-            flush_test()
 
     if phase != "test":
         raise ValueError("The stream ended before the test split; nothing to evaluate")
     keep_rules(host_engine.finish())
-    flush_test()
+    for track in tracks.values():
+        keep_anomalies(*track.flush_test(config))
     pop_file.close()
     if quality is not None:
         keep_dq(quality.finish())
@@ -364,25 +419,25 @@ def run_streaming_experiment(
     y = np.array(pop_y, dtype=np.int8)
     src = np.array(pop_src, dtype=np.int8)
     del pop_y, pop_src
-    test_scores = np.zeros(population, dtype=float)       # 0 for rows the model does not cover
-    scored = np.zeros(population, dtype=bool)
-    for idxs, chunk_scores in pop_scores:
-        test_scores[idxs] = chunk_scores
-        scored[idxs] = True
-    del pop_scores
+    rank = np.zeros(population, dtype=float)              # 0 for rows no model scores
+    model_alert = np.zeros(population, dtype=bool)
+    for track in tracks.values():
+        for idxs, chunk_rank, chunk_alert in track.results:
+            rank[idxs] = chunk_rank
+            model_alert[idxs] = chunk_alert
+        track.results = []
     sev = np.zeros(population, dtype=np.int8)
     for signal in rule_signals:
-        rank = SEVERITY_RANK[signal.severity]
+        level = SEVERITY_RANK[signal.severity]
         for idx in signal_index[signal.signal_id]:
-            if rank > sev[idx]:
-                sev[idx] = rank
+            if level > sev[idx]:
+                sev[idx] = level
     cited = sev > 0
-    threshold = float(detector.threshold)
     predictions: Dict[str, np.ndarray] = {"B0": cited.astype(np.int8)}
     scores: Dict[str, np.ndarray] = {"B0": sev / 3}
-    predictions["B1"] = (cited | (scored & (test_scores >= threshold))).astype(np.int8)
-    scores["B1"] = test_scores + cited.astype(float)
-    groups = correlate_detections(rule_signals + anomaly_sigs, config)
+    predictions["B1"] = (cited | model_alert).astype(np.int8)
+    scores["B1"] = rank + cited.astype(float)
+    groups = correlate_detections(rule_signals + sort_signals(anomaly_sigs), config)
     alerted = np.zeros(population, dtype=bool)
     for group in groups:
         if group.alert:
@@ -400,15 +455,20 @@ def run_streaming_experiment(
     timings["baselines_s"] = round(time.perf_counter() - t, 3)
     timings["total_s"] = round(time.perf_counter() - t_start, 3)
 
-    trained = StreamTrained(split=cuts, rule_baseline=baseline, detector=detector,
-                            validation_rows=len(val_y), train_rows_seen=sampler.seen,
-                            train_rows_used=len(sampler.items), sanitize_warnings=warnings)
+    sampler = auth_track.sampler
+    trained = StreamTrained(split=cuts, rule_baseline=baseline, detector=auth_track.detector,
+                            validation_rows=auth_track.validation_rows, train_rows_seen=sampler.seen,
+                            train_rows_used=len(sampler.items), sanitize_warnings=warnings,
+                            source_detectors={s: t.detector for s, t in tracks.items()
+                                              if s != "auth" and t.detector is not None})
     resources = {"profile": profile.name, "events_streamed": events_seen,
                  "events_per_second_detect": round(events_seen / timings["detect_pass_s"])
                  if timings["detect_pass_s"] else None,
                  "peak_memory_mb": peak_memory_mb(), "sanitize_warnings_total": warning_count,
                  "train_rows_seen": sampler.seen, "train_rows_used": len(sampler.items),
-                 "train_sampled": sampler.seen > len(sampler.items)}
+                 "train_sampled": sampler.seen > len(sampler.items),
+                 "models": {s: {"train_rows_seen": t.sampler.seen, "train_rows_used": len(t.sampler.items),
+                                "fitted": t.detector is not None} for s, t in tracks.items()}}
     return StreamExperimentResult(
         dataset_id=dataset_id, label_completeness=label_completeness, config=config, trained=trained,
         population_path=pop_path, y=y, attacks_in_test=attacks_in_test, predictions=predictions, scores=scores,

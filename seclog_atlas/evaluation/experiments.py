@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import sklearn
@@ -52,7 +52,9 @@ from seclog_atlas.detection import (
     select_threshold,
     set_threshold,
 )
-from seclog_atlas.detection.anomaly_detector import MODEL_VERSION
+from seclog_atlas.detection.anomaly_detector import MODEL_VERSION, rank_scores, source_threshold_policy
+from seclog_atlas.detection.signals import sort_signals
+from seclog_atlas.detection.source_features import SOURCE_FEATURE_VERSION, extract_source_features
 from seclog_atlas.detection.correlation import CORRELATOR_VERSION, SEVERITY_RANK
 from seclog_atlas.detection.features import FEATURE_VERSION
 from seclog_atlas.detection.rules import RULES_VERSION
@@ -89,10 +91,24 @@ def load_dataset(manifest_path: Path | str) -> Tuple[DatasetManifest, IngestionR
 class TrainedModels:
     split: Split
     rule_baseline: RuleBaseline
-    detector: AnomalyDetector
+    detector: AnomalyDetector                     # authentication model
     features: FeatureTable
     validation_rows: int
     sanitize_warnings: List[str]
+    source_detectors: Dict[str, AnomalyDetector] = field(default_factory=dict)   # process / netflow / dns
+    source_features: Dict[str, FeatureTable] = field(default_factory=dict)
+
+
+def fit_source_detector(train: FeatureTable, validation: FeatureTable, attacks: Mapping[str, str],
+                        config: DetectionConfig) -> Optional[AnomalyDetector]:
+    """Fit one per-source model on training rows and pick its threshold on validation; None if either is empty."""
+    positives = {r for r in train.row_ids if r in attacks}
+    if len(train) - len(positives) == 0 or len(validation) == 0:
+        return None
+    detector = fit_detector(train, config, exclude_row_ids=positives)
+    y_val = [1 if r in attacks else 0 for r in validation.row_ids]
+    threshold, meta = select_threshold(score(detector, validation), y_val, source_threshold_policy(config))
+    return set_threshold(detector, threshold, meta)
 
 
 def train_models(
@@ -111,7 +127,16 @@ def train_models(
     y_val = [1 if r in attacks else 0 for r in val_table.row_ids]
     threshold, meta = select_threshold(val_scores, y_val, config.threshold)
     set_threshold(detector, threshold, meta)
-    return TrainedModels(split, baseline, detector, table, len(val_table), warnings)
+    source_tables = extract_source_features(clean, config)
+    source_detectors: Dict[str, AnomalyDetector] = {}
+    for source in config.anomaly.sources:
+        if source in source_tables:
+            t = source_tables[source]
+            fitted = fit_source_detector(t.subset(train_ids), t.subset(val_ids), attacks, config)
+            if fitted is not None:
+                source_detectors[source] = fitted
+    return TrainedModels(split, baseline, detector, table, len(val_table), warnings,
+                         source_detectors=source_detectors, source_features=source_tables)
 
 
 # ---- baselines ----------------------------------------------------------------------
@@ -123,9 +148,9 @@ class BaselineContext:
     population: List[str]                         # test event IDs (population.in_population), canonical order
     events_by_id: Dict[str, NormalizedEvent]
     rule_signals: List[DetectionSignal]           # security rule signals citing >= 1 test event
-    test_scores: Dict[str, float]                 # Isolation Forest raw scores for the rows the model covers
-    threshold: float
-    anomaly_signals: List[DetectionSignal]        # IF signals for test rows >= threshold
+    anomaly_rank: Dict[str, float]                # per-model score mapped so its threshold is 0.5 (ranking only)
+    anomaly_alert: Set[str]                       # rows whose raw score >= their own model's threshold
+    anomaly_signals: List[DetectionSignal]        # IF signals for those rows (all models)
 
 
 BaselineOutput = Tuple[Dict[str, int], Dict[str, float], Optional[List[CorrelationGroup]]]
@@ -156,12 +181,10 @@ def _b0(ctx: BaselineContext) -> BaselineOutput:
 
 
 def _b1(ctx: BaselineContext) -> BaselineOutput:
-    # Events without an anomaly score (sources the model does not cover) score 0 and are
-    # predicted positive only when a rule cites them.
+    # Events no model scores rank 0 and are predicted positive only when a rule cites them.
     sev = _rule_severity(ctx)
-    scored = ctx.test_scores
-    pred = {e: int(e in sev or (e in scored and scored[e] >= ctx.threshold)) for e in ctx.population}
-    scores = {e: ctx.test_scores.get(e, 0.0) + (1.0 if e in sev else 0.0) for e in ctx.population}
+    pred = {e: int(e in sev or e in ctx.anomaly_alert) for e in ctx.population}
+    scores = {e: ctx.anomaly_rank.get(e, 0.0) + (1.0 if e in sev else 0.0) for e in ctx.population}
     return pred, scores, None
 
 
@@ -222,7 +245,16 @@ def run_experiment(
     ordered = chronological(clean)
     population = [e.event_id for e in ordered if e.event_id in test_ids and in_population(e, excluded)]
     sources = [SOURCE_CODE[by_id[e].source_type] for e in population]
-    test_scores = score(trained.detector, test_table)
+    rank: Dict[str, float] = {}
+    alert: Set[str] = set()
+    model_signals: List[DetectionSignal] = []
+    models = [(trained.detector, test_table)] + [
+        (det, trained.source_features[s].subset(test_ids)) for s, det in trained.source_detectors.items()]
+    for detector, table in models:
+        raw = score(detector, table)
+        rank.update(zip(table.row_ids, (float(r) for r in rank_scores(raw, detector.threshold))))
+        alert.update(r for r, s in zip(table.row_ids, raw) if s >= detector.threshold)
+        model_signals += anomaly_signals(detector, table, raw, by_id, config)
     all_rules = detect_rule_matches(clean, trained.rule_baseline, config)
     rule_signals = [s for s in all_rules
                     if s.category == SignalCategory.SECURITY and any(e in test_ids for e in s.event_ids)]
@@ -230,9 +262,7 @@ def run_experiment(
                     if s.category == SignalCategory.DATA_QUALITY and any(e in test_ids for e in s.event_ids)]
     ctx = BaselineContext(
         config=config, population=population, events_by_id=by_id, rule_signals=rule_signals,
-        test_scores=dict(zip(test_table.row_ids, (float(s) for s in test_scores))),
-        threshold=float(trained.detector.threshold),
-        anomaly_signals=anomaly_signals(trained.detector, test_table, test_scores, by_id, config),
+        anomaly_rank=rank, anomaly_alert=alert, anomaly_signals=sort_signals(model_signals),
     )
     timings["detect_s"] = round(time.perf_counter() - t1, 3)
 
@@ -283,6 +313,8 @@ def summary(result: ExperimentResult) -> Dict:
         "prevalence": round(int(np.sum(result.y)) / len(result.y), 6) if len(result.y) else None,
         "split": trained.split.to_dict(),
         "threshold": {"value": trained.detector.threshold, **trained.detector.threshold_meta},
+        "source_models": {s: {"threshold": d.threshold, **d.threshold_meta, "train_rows": d.train_rows}
+                          for s, d in sorted(trained.source_detectors.items())},
         "baselines": {name: desc for name, desc in registered_baselines().items() if name in result.metrics},
         "metrics": result.metrics,
         "metrics_by_source": result.metrics_by_source,
@@ -349,7 +381,8 @@ def run_manifest(result: ExperimentResult) -> Dict:
         "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "git_commit": _git_commit(),
         "versions": {"schema": SCHEMA_VERSION, "harness": HARNESS_VERSION, "rules": RULES_VERSION,
-                     "features": FEATURE_VERSION, "model": MODEL_VERSION, "correlation": CORRELATOR_VERSION,
+                     "features": FEATURE_VERSION, "source_features": SOURCE_FEATURE_VERSION,
+                     "model": MODEL_VERSION, "correlation": CORRELATOR_VERSION,
                      "config": cfg.version, "python": platform.python_version(),
                      "scikit_learn": sklearn.__version__, "numpy": np.__version__},
         "config_hash": cfg.config_hash,

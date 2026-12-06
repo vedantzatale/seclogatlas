@@ -45,7 +45,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "features": {"window_seconds": 600, "use_hour_of_day": True, "peer_groups": 12,
                  "sequence_smoothing": 0.5, "sketch_width": 4_194_304},
     "anomaly": {"n_estimators": 200, "max_samples": "auto", "random_state": 42, "severity": "medium",
-                "explanation_top_k": 3},
+                "explanation_top_k": 3, "sources": ["process", "netflow", "dns"],
+                "unlabelled_source_quantile": 0.999},
     "threshold": {"policy": "auto", "quantile": 0.99, "fixed": None},
     "correlation": {"max_gap_seconds": 3600, "max_span_seconds": 21600, "min_detections_for_alert": 2,
                     "alert_on_severity": "high", "entity_types": ["user", "host"], "exclude_entity_values": []},
@@ -168,6 +169,10 @@ class AnomalyConfig(_Strict):
     random_state: int
     severity: Severity
     explanation_top_k: int = Field(..., ge=1)
+    # one extra Isolation Forest per listed source (process starts, flows, DNS lookups); [] disables
+    sources: List[Literal["process", "netflow", "dns"]]
+    # threshold quantile for those models when validation has no labelled positives for the source
+    unlabelled_source_quantile: float = Field(..., gt=0, lt=1)
 
 
 class ThresholdConfig(_Strict):

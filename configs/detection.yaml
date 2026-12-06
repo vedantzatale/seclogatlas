@@ -97,6 +97,11 @@ anomaly:
   random_state: 42
   severity: medium
   explanation_top_k: 3
+  # one extra Isolation Forest per source below (features: detection/source_features.py)
+  sources: [process, netflow, dns]
+  # threshold for those models when validation has no labelled positives for the source
+  # (LANL labels authentication only): a strict quantile keeps the alert volume reviewable
+  unlabelled_source_quantile: 0.999
 
 threshold:
   policy: auto        # auto | max_f1 | quantile | fixed ; auto = max_f1 if validation has positives, else quantile

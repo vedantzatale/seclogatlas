@@ -163,3 +163,55 @@ B2 groups: 8 alerting, 3 containing attack events (group precision 0.375, was 0.
 - On auth, the behavioural features roughly halve the Isolation Forest's false positives: B1 auth alerts fall from 107 to 51, and F1 rises from 0.356 to 0.578.
 - The validation threshold is now chosen from a much better-separated validation set.
 - B2 still catches INC-005, but only 4 of its 30 events. Its evidence is spread over hosts and sources in a way the conventional time-window correlator does not join. That is the job of the cross-source correlation and risk engine (Milestone 7).
+
+## Milestone 6 step 3 — anomaly scoring on every source (synthetic)
+
+There is now one Isolation Forest per source: auth, process starts, flows and DNS. Features are in `detection/source_features.py` (leakage-safe and online):
+
+| Source | Features |
+|---|---|
+| Process | How rare the process is on this host and for this user, fleet prevalence, new processes and starts on the host in the window |
+| Flows | Pair and port rarity for the source host, destination popularity, log bytes / packets / duration / bytes-per-packet, new destinations and bytes in the window, admin port |
+| DNS | Name rarity for this host, name popularity, new names and lookups in the window |
+
+How decisions and thresholds work:
+- Each model's threshold is picked on its own validation rows:
+  - max-F1 when that source has labelled positives
+  - otherwise the 99.9 % quantile (`anomaly.unlabelled_source_quantile`). This matters for LANL, where only auth is labelled.
+- Alert decisions compare each raw score with its own model's threshold.
+- For ranking (PR-AUC), scores are mapped monotonically so that every model's threshold sits at 0.5. Rankings within one source are unchanged.
+
+Same command and split. Per-source thresholds:
+
+| Model | Threshold | Validation F1 | Validation positives |
+|---|---|---|---|
+| auth | 0.664 | 0.558 | 26 |
+| process | 0.662 | 0.667 | 2 |
+| flows | 0.687 | 0.400 | 4 |
+| DNS | 0.691 | 0.776 | 29 |
+
+| Baseline | All sources P / R / F1 / PR-AUC | FPR | Alerts |
+|---|---|---|---|
+| B0 rules | 0.763 / 0.523 / 0.620 / 0.449 | 0.0028 | 76 |
+| B1 rules + IF (4 models) | 0.711 / 0.775 / **0.741** / **0.774** | 0.0050 | 121 |
+| B2 correlation | 0.811 / 0.775 / **0.793** / **0.803** | 0.0031 | 106 |
+
+| Source | B1 P / R / F1 | B2 F1 |
+|---|---|---|
+| auth | 0.510 / 0.667 / 0.578 | 0.684 |
+| process | 1.000 / 0.571 / 0.727 | 0.727 |
+| flows | 0.545 / 0.600 / 0.571 | 0.600 |
+| DNS | 0.909 / 0.909 / 0.909 | 0.909 |
+
+| Incident (test) | B0 | B1 | B2 |
+|---|---|---|---|
+| INC-004 brute force → lateral | 25/45 | 35/45 | 35/45 |
+| INC-005 low-and-slow | 14/30 | 20/30 | 20/30 |
+| INC-006 password spray | 19/36 | 31/36 | 31/36 |
+
+B2 groups: 12 alerting, 4 containing attack events (group precision 0.333); incident recall 3/3.
+
+**Reading:**
+- Anomaly scoring on process and DNS finds what the first-occurrence rules skip by design: tool runs on further hosts, and the rest of a reconnaissance burst. DNS recall goes from 0.545 to 0.909.
+- The flow model adds 3 false positives and no true positives on top of R010/R011. Flows are the hardest source here: there are only 4 validation positives to pick its threshold.
+- Highest overall so far: **B2 F1 0.793, PR-AUC 0.803**, on synthetic data. These numbers verify the implementation; they are not real-world performance.
