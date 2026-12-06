@@ -31,7 +31,7 @@ from seclog_atlas.evaluation.labels import load_dataset_labels  # noqa: E402
 from seclog_atlas.ingestion import DatasetManifest, ingest_to_store, quality_report, render_quality_markdown  # noqa: E402
 from seclog_atlas.ingestion.pipeline import DEFAULT_BATCH_SIZE, DEFAULT_DEDUPE_WINDOW  # noqa: E402
 from seclog_atlas.storage import EventStore, LabelStore, write_events_jsonl, write_jsonl  # noqa: E402
-from seclog_atlas.utils.resources import peak_memory_mb  # noqa: E402
+from seclog_atlas.utils.resources import keep_awake, peak_memory_mb  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -95,4 +95,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with keep_awake():
+        raise SystemExit(main())

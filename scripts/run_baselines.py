@@ -30,6 +30,7 @@ from seclog_atlas.evaluation.metrics import incident_table_rows  # noqa: E402
 from seclog_atlas.evaluation.streaming import PROFILES, run_streaming_experiment  # noqa: E402
 from seclog_atlas.ingestion import DatasetManifest  # noqa: E402
 from seclog_atlas.storage import EventStore, LabelStore  # noqa: E402
+from seclog_atlas.utils.resources import keep_awake  # noqa: E402
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "detection.yaml"
 
@@ -112,4 +113,5 @@ def _cell(value, width: int) -> str:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with keep_awake():
+        raise SystemExit(main())

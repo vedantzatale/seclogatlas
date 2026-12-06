@@ -34,6 +34,7 @@ from seclog_atlas.evaluation.labels import attack_events  # noqa: E402
 from seclog_atlas.evaluation.splits import campaign_time_cuts, campaigns_from_attacks  # noqa: E402
 from seclog_atlas.evaluation.streaming import StoreTimeline, chronological_stream  # noqa: E402
 from seclog_atlas.storage import EventStore, LabelStore  # noqa: E402
+from seclog_atlas.utils.resources import keep_awake  # noqa: E402
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "detection.yaml"
 _COMPUTER = re.compile(r"^C\d+\$@")
@@ -120,4 +121,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with keep_awake():
+        raise SystemExit(main())

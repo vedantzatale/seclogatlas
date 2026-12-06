@@ -3,7 +3,29 @@
 from __future__ import annotations
 
 import sys
-from typing import Optional
+from contextlib import contextmanager
+from typing import Iterator, Optional
+
+
+@contextmanager
+def keep_awake() -> Iterator[None]:
+    """
+    Ask the OS not to idle-sleep while a long job runs (Windows only; elsewhere a no-op).
+    Measured need: a 54.7M-row LANL ingest ran ~10 min every 2 h because the laptop slept.
+    Closing the lid still sleeps the machine.
+    """
+    if sys.platform != "win32":
+        yield
+        return
+    import ctypes
+
+    es_continuous, es_system_required = 0x80000000, 0x00000001
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.SetThreadExecutionState(es_continuous | es_system_required)
+    try:
+        yield
+    finally:
+        kernel32.SetThreadExecutionState(es_continuous)
 
 
 def peak_memory_mb() -> Optional[float]:
