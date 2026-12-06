@@ -71,7 +71,8 @@ def test_labels_from_store_streams_match_in_memory_labels(tmp_path, demo_manifes
         streamed = load_dataset_labels(demo_manifest, lambda: store.iter_events(demo_manifest.dataset_id),
                                        lambda: store.iter_raw_references(demo_manifest.dataset_id))
     assert streamed == load_dataset_labels(demo_manifest, expected.events, expected.raw_references)
-    assert sum(1 for l in streamed if l.event_id) == 13          # a 4-day demo holds only INC-001
+    assert {l.match_key["incident_id"] for l in streamed} == {"INC-001"}    # a 4-day demo holds only INC-001
+    assert all(l.event_id for l in streamed)
 
 
 def test_indexed_redteam_matching_equals_streaming_matching(tmp_path):

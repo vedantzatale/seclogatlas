@@ -78,8 +78,8 @@ def main(argv: list[str] | None = None) -> int:
                     yield event
 
         fitter = RuleBaselineFitter(config)
-        for event in decisions(cut0):
-            fitter.add(event)
+        for event in chronological_stream(store.iter_events(dataset_id, before=cut0)):
+            fitter.add(sanitize_event(event)[0])
         engine = AuthRuleEngine(fitter.result(), config)
 
         per_rule = defaultdict(Counter)

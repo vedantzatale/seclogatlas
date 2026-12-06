@@ -197,8 +197,7 @@ def run_streaming_experiment(
     n = 0
     for event in chronological_stream(store.iter_events(dataset_id, before=cut0)):
         event, _ = sanitize_event(event)
-        if is_decision(event):
-            fitter.add(event)
+        fitter.add(event)                       # all sources: arrival gaps; auth decisions: user behaviour
         n += 1
         if progress and n % profile.progress_every == 0:
             progress("baseline", n)
@@ -212,7 +211,7 @@ def run_streaming_experiment(
                   r.R005.window_seconds, r.R008.window_seconds) + 1
     engine = AuthRuleEngine(baseline, config)
     quality = QualityRule(config) if r.R006.enabled else None
-    gaps = GapRule(config) if r.R007.enabled else None
+    gaps = GapRule(config, baseline) if r.R007.enabled else None
     extractor = EventFeatureExtractor(config)
     sampler = _Reservoir(profile.train_sample_max, config.anomaly.random_state)
     train_positives = 0

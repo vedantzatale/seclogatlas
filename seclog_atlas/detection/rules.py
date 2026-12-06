@@ -39,18 +39,19 @@ from seclog_atlas.detection.config import DetectionConfig
 from seclog_atlas.detection.signals import build_signal, sort_signals
 from seclog_atlas.detection.windows import Episodes, ts, windows_by_key
 
-RULES_VERSION = "m3-rules-1.0.0"
+RULES_VERSION = "m5-rules-1.1.0"
 
 
 @dataclass
 class RuleBaseline:
-    """Per-user behaviour learned from the training split only."""
+    """Per-user behaviour and per-source arrival gaps learned from the training split only."""
     config_hash: str
     trained_events: int = 0
     user_event_counts: Dict[str, int] = field(default_factory=dict)
     user_hosts: Dict[str, Set[str]] = field(default_factory=dict)
     user_max_events_window: Dict[str, int] = field(default_factory=dict)
     user_max_hosts_window: Dict[str, int] = field(default_factory=dict)
+    source_max_gap_seconds: Dict[str, float] = field(default_factory=dict)
     version: str = RULES_VERSION
 
     def to_json(self) -> str:
@@ -60,6 +61,7 @@ class RuleBaseline:
             "user_hosts": {u: sorted(h) for u, h in sorted(self.user_hosts.items())},
             "user_max_events_window": self.user_max_events_window,
             "user_max_hosts_window": self.user_max_hosts_window,
+            "source_max_gap_seconds": self.source_max_gap_seconds,
         }, indent=2, sort_keys=True)
 
     @classmethod
@@ -73,24 +75,39 @@ class RuleBaseline:
             user_hosts={u: set(h) for u, h in data["user_hosts"].items()},
             user_max_events_window=data["user_max_events_window"],
             user_max_hosts_window=data["user_max_hosts_window"],
+            source_max_gap_seconds=data["source_max_gap_seconds"],
         )
 
 
 class RuleBaselineFitter:
-    """Feed training auth decisions in chronological order, then call result()."""
+    """Feed ALL training events in chronological order, then call result()."""
 
     def __init__(self, config: DetectionConfig):
         self.baseline = RuleBaseline(config_hash=config.config_hash)
+        self._excluded = set(config.auth.exclude_actions)
         self._events_window = windows_by_key(config.rules.R004.window_seconds)
         self._hosts_window = windows_by_key(config.rules.R005.window_seconds, tracked=("dst",))
         self._counts: Counter = Counter()
+        self._last_seen: Dict[str, float] = {}
+        self._daily_max_gap: Dict[str, Dict[int, float]] = defaultdict(dict)
 
     def add(self, event: NormalizedEvent) -> None:
+        now = ts(event)
+        source = event.source_type.value
+        previous = self._last_seen.get(source)
+        if previous is not None:
+            day = int(now // 86_400)
+            daily = self._daily_max_gap[source]
+            daily[day] = max(daily.get(day, 0.0), now - previous)
+        self._last_seen[source] = now
+        if event.source_type == SourceType.AUTH and event.event_action not in self._excluded:
+            self._add_decision(event, now)
+
+    def _add_decision(self, event: NormalizedEvent, now: float) -> None:
         user = event.user_id
         if user is None:
             return
         b = self.baseline
-        now = ts(event)
         self._counts[user] += event.multiplicity
         b.trained_events += event.multiplicity
         if is_success(event) and event.dst_host_id:
@@ -106,12 +123,17 @@ class RuleBaselineFitter:
 
     def result(self) -> RuleBaseline:
         self.baseline.user_event_counts = dict(self._counts)
+        # Normal longest silence per source: the second-largest daily maximum when there are at
+        # least 3 training days, so one outage in training does not become "normal".
+        for source, daily in sorted(self._daily_max_gap.items()):
+            values = sorted(daily.values(), reverse=True)
+            self.baseline.source_max_gap_seconds[source] = values[1] if len(values) >= 3 else values[0]
         return self.baseline
 
 
 def fit_rule_baseline(train_events: Sequence[NormalizedEvent], config: DetectionConfig) -> RuleBaseline:
     fitter = RuleBaselineFitter(config)
-    for event in chronological(auth_decisions(train_events, config)):
+    for event in chronological(train_events):
         fitter.add(event)
     return fitter.result()
 
@@ -131,7 +153,7 @@ def detect_rule_matches(
             signals += rule.process(event)
         signals += rule.finish()
     if config.rules.R007.enabled:
-        gaps = GapRule(config)
+        gaps = GapRule(config, baseline)
         for event in ordered:
             signals += gaps.process(event)
     return sort_signals(signals)
@@ -331,29 +353,41 @@ class QualityRule:
 
 
 class GapRule:
-    """R007: a source silent for longer than max_silence_seconds between consecutive events."""
+    """
+    R007: a source silent between consecutive events for longer than
+    max(max_silence_seconds, training_multiplier x that source's longest training gap).
+    """
 
-    def __init__(self, config: DetectionConfig):
+    def __init__(self, config: DetectionConfig, baseline: Optional[RuleBaseline] = None):
         self.config = config
         self.rule = config.rules.R007
+        self.learned = dict(baseline.source_max_gap_seconds) if baseline else {}
         self.last: Dict[SourceType, NormalizedEvent] = {}
+
+    def threshold(self, source: SourceType) -> float:
+        learned = self.learned.get(source.value)
+        floor = float(self.rule.max_silence_seconds)
+        return floor if learned is None else max(floor, self.rule.training_multiplier * learned)
 
     def process(self, event: NormalizedEvent) -> List[DetectionSignal]:
         before: Optional[NormalizedEvent] = self.last.get(event.source_type)
         self.last[event.source_type] = event
         if before is None:
             return []
-        silence = ts(event) - ts(before)
-        if silence <= self.rule.max_silence_seconds:
-            return []
         source = event.source_type
+        silence = ts(event) - ts(before)
+        limit = self.threshold(source)
+        if silence <= limit:
+            return []
+        learned = self.learned.get(source.value)
         return [build_signal(
             detector_type=DetectorType.RULE, detector_id="R007", detector_version=self.config.version,
             config_hash=self.config.config_hash, title="Telemetry gap", events=[before, event],
             severity=self.rule.severity, category=SignalCategory.DATA_QUALITY,
             reason=(f"No {source.value} events for {silence:.0f}s between {before.event_time.isoformat()} "
-                    f"and {event.event_time.isoformat()} (threshold {self.rule.max_silence_seconds}s). "
-                    f"Activity in this interval may be unobserved; absence is not evidence of inactivity."),
-            matched_features={"source_type": source.value, "silence_seconds": silence,
-                              "threshold": self.rule.max_silence_seconds},
+                    f"and {event.event_time.isoformat()} (threshold {limit:.0f}s"
+                    + (f"; longest gap in training {learned:.0f}s" if learned is not None else "")
+                    + "). Activity in this interval may be unobserved; absence is not evidence of inactivity."),
+            matched_features={"source_type": source.value, "silence_seconds": silence, "threshold": limit,
+                              "training_max_gap_seconds": learned},
         )]

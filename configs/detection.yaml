@@ -3,7 +3,7 @@
 # config is recorded on every detection as config_hash.
 # Defaults follow the sponsor design (Deliverables §4.3.2, §4.3.3).
 
-version: m3-detection-1.0.0
+version: m5-detection-1.1.0
 
 auth:
   # LANL records LogOff separately; it carries no authentication decision.
@@ -46,7 +46,10 @@ rules:
     max_cited_events: 100
   R007:   # telemetry gap (data-quality evidence)
     enabled: true
+    # silent = no event for longer than max(max_silence_seconds,
+    #          training_multiplier x the longest gap this source showed in training)
     max_silence_seconds: 3600
+    training_multiplier: 1.5
     severity: info
   R008:   # password spray: one source failing against many accounts (CR-01)
     enabled: true

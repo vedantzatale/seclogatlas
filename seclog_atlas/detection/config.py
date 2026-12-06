@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from seclog_atlas.contracts import Severity
 
 DEFAULT_CONFIG: Dict[str, Any] = {
-    "version": "m3-detection-1.0.0",
+    "version": "m5-detection-1.1.0",
     "auth": {"exclude_actions": ["auth_logoff"]},
     "rules": {
         "R001": {"enabled": True, "min_failures": 5, "window_seconds": 600, "severity": "medium"},
@@ -31,7 +31,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                  "severity": "medium"},
         "R006": {"enabled": True, "bucket_seconds": 3600, "min_events": 10, "bad_fraction": 0.30,
                  "parse_quality_below": 0.7, "severity": "info", "max_cited_events": 100},
-        "R007": {"enabled": True, "max_silence_seconds": 3600, "severity": "info"},
+        "R007": {"enabled": True, "max_silence_seconds": 3600, "training_multiplier": 1.5, "severity": "info"},
         "R008": {"enabled": True, "window_seconds": 1800, "min_users": 5, "severity": "medium"},
     },
     "features": {"window_seconds": 600, "use_hour_of_day": True},
@@ -91,7 +91,11 @@ class R006Config(RuleBase):
 
 
 class R007Config(RuleBase):
+    # A source is "silent" when no event arrives for longer than
+    # max(max_silence_seconds, training_multiplier x the longest gap seen for that source in training).
+    # Sources that are naturally quiet at night or sparse (DNS) learn a longer normal gap.
     max_silence_seconds: int = Field(..., ge=1)
+    training_multiplier: float = Field(..., gt=0)
 
 
 class R008Config(RuleBase):
