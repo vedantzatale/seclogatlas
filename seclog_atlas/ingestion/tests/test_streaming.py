@@ -117,6 +117,34 @@ def test_reingest_replaces_the_dataset(tmp_path, demo_manifest):
         assert store.count_events(demo_manifest.dataset_id) == summary.events
 
 
+def _only(manifest, *sources):
+    part = manifest.model_copy(update={"files": {s: f for s, f in manifest.files.items() if s.value in sources}})
+    part._root = manifest._root
+    return part
+
+
+def test_appending_sources_equals_one_load(tmp_path, demo_manifest):
+    """LANL's process/flows/DNS are cut separately from auth and appended to the same dataset."""
+    expected = ingest_dataset(demo_manifest, INGEST_TIME)
+    store = EventStore(tmp_path / "s.sqlite")
+    with store:
+        ingest_to_store(_only(demo_manifest, "auth"), store, INGEST_TIME)
+        ingest_to_store(_only(demo_manifest, "process", "netflow", "dns"), store, INGEST_TIME, append=True)
+        assert list(store.iter_events(demo_manifest.dataset_id)) == expected.events
+        assert store.count_events(demo_manifest.dataset_id) == len(expected.events)
+        assert store.coverage(demo_manifest.dataset_id) == expected.coverage
+        assert set(store.manifest_json(demo_manifest.dataset_id)["files"]) == {s.value for s in demo_manifest.files}
+        assert store.dataset_status(demo_manifest.dataset_id) == "complete"
+        with pytest.raises(ValueError, match="already in"):
+            ingest_to_store(_only(demo_manifest, "dns"), store, INGEST_TIME, append=True)
+
+
+def test_append_requires_a_complete_dataset(tmp_path, demo_manifest):
+    with EventStore(tmp_path / "s.sqlite") as store:
+        with pytest.raises(ValueError, match="completely ingested"):
+            ingest_to_store(_only(demo_manifest, "dns"), store, INGEST_TIME, append=True)
+
+
 def test_old_store_layout_is_refused(tmp_path):
     path = tmp_path / "old.sqlite"
     with sqlite3.connect(path) as conn:

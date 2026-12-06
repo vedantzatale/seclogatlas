@@ -49,7 +49,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-jsonl", action="store_true", help="Skip events.jsonl (recommended for LANL-size data)")
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
     parser.add_argument("--dedupe-window", type=int, default=DEFAULT_DEDUPE_WINDOW)
+    parser.add_argument("--append", action="store_true",
+                        help="Add this manifest's sources to the existing complete dataset in --out "
+                             "(same dataset_id); existing events and labels are kept")
     args = parser.parse_args(argv)
+    if args.append and args.labels:
+        parser.error("--append keeps the labels already loaded; do not combine it with --labels")
 
     ingest_time = (datetime.fromisoformat(args.ingest_time.replace("Z", "+00:00")) if args.ingest_time
                    else datetime.now(timezone.utc).replace(microsecond=0))
@@ -59,18 +64,20 @@ def main(argv: list[str] | None = None) -> int:
     manifest = DatasetManifest.load(args.manifest)
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
+    # an appended load reports on its own sources without overwriting the first load's reports
+    suffix = ("_" + "_".join(s.value for s in manifest.files)) if args.append else ""
 
     with EventStore(out / "events.sqlite") as store:
         summary = ingest_to_store(manifest, store, ingest_time, batch_size=args.batch_size,
-                                  dedupe_window=args.dedupe_window,
+                                  dedupe_window=args.dedupe_window, append=args.append,
                                   progress=lambda n: print(f"  ... {n:,} rows  {datetime.now():%H:%M:%S}",
                                                            flush=True))
         if not args.no_jsonl:
             write_events_jsonl(out / "events.jsonl", store.iter_events(manifest.dataset_id))
         write_jsonl(out / "parse_errors.jsonl", store.parse_errors(manifest.dataset_id))
         report = quality_report(manifest, summary.stats, summary.quality, summary.coverage)
-        (out / "quality_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-        (out / "quality_report.md").write_text(render_quality_markdown(report), encoding="utf-8")
+        (out / f"quality_report{suffix}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        (out / f"quality_report{suffix}.md").write_text(render_quality_markdown(report), encoding="utf-8")
 
         print(f"dataset   {manifest.dataset_id}")
         print(f"read      {summary.rows_read} rows")
@@ -95,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
              "batch_size": args.batch_size, "dedupe_window": args.dedupe_window,
              "peak_memory_mb": peak_memory_mb(),
              "store_mb": round((out / "events.sqlite").stat().st_size / 2**20, 1)}
-    (out / "ingest_stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+    (out / f"ingest_stats{suffix}.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
     print(f"speed     {stats['rows_per_second']:,} rows/s over {stats['ingest_seconds']} s; "
           f"peak memory {stats['peak_memory_mb']} MB; store {stats['store_mb']} MB")
     print(f"output    {out.resolve()}")

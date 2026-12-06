@@ -252,16 +252,39 @@ class EventStore:
             self._insert(events, raw_references, parse_errors)
             self._insert_coverage(dataset_id, coverage)
 
-    def begin_dataset(self, dataset_id: str, manifest_json: str, ingested_at: datetime) -> None:
-        """Start a streamed load: clear the dataset, mark it 'loading', drop secondary indexes."""
+    def begin_dataset(self, dataset_id: str, manifest_json: str, ingested_at: datetime,
+                      append: bool = False) -> None:
+        """
+        Start a streamed load: mark the dataset 'loading' and drop secondary indexes.
+        Without `append` the dataset is cleared first. With `append` (adding more sources
+        to a complete dataset) existing rows are kept, the new sources must not already be
+        present, and the stored manifest's `files` are merged.
+        """
         self._conn.execute("PRAGMA synchronous = OFF")
         self._conn.execute("PRAGMA cache_size = -200000")       # ~200 MB page cache
         with self._conn:
-            self._delete_dataset(dataset_id)
-            self._conn.execute("INSERT INTO dataset_manifest VALUES (?, ?, ?, 'loading')",
-                               (dataset_id, manifest_json, ingested_at.isoformat()))
+            if append:
+                self._prepare_append(dataset_id, manifest_json)
+            else:
+                self._delete_dataset(dataset_id)
+                self._conn.execute("INSERT INTO dataset_manifest VALUES (?, ?, ?, 'loading')",
+                                   (dataset_id, manifest_json, ingested_at.isoformat()))
             for name in _INDEXES:
                 self._conn.execute(f"DROP INDEX IF EXISTS {name}")
+
+    def _prepare_append(self, dataset_id: str, manifest_json: str) -> None:
+        if self.dataset_status(dataset_id) != "complete":
+            raise ValueError(f"Can only append to a completely ingested dataset; {dataset_id} is "
+                             f"{self.dataset_status(dataset_id)!r}")
+        existing = self.manifest_json(dataset_id)
+        new = json.loads(manifest_json)
+        overlap = set(existing.get("files", {})) & set(new.get("files", {}))
+        if overlap:
+            raise ValueError(f"Sources {sorted(overlap)} are already in {dataset_id}; re-ingest instead of appending")
+        merged = {**existing, "files": {**existing.get("files", {}), **new.get("files", {})},
+                  "appended": existing.get("appended", []) + [sorted(new.get("files", {}))]}
+        self._conn.execute("UPDATE dataset_manifest SET manifest_json = ?, status = 'loading' WHERE dataset_id = ?",
+                           (json.dumps(merged), dataset_id))
 
     def write_batch(self, events: Sequence[NormalizedEvent], raw_references: Sequence,
                     parse_errors: Sequence[ParseErrorRecord] = ()) -> None:
@@ -269,9 +292,21 @@ class EventStore:
         with self._conn:
             self._insert(events, raw_references, parse_errors)
 
-    def finish_dataset(self, dataset_id: str, coverage: Sequence[SourceCoverageRecord]) -> None:
+    def finish_dataset(self, dataset_id: str, coverage: Sequence[SourceCoverageRecord],
+                       append: bool = False) -> None:
         with self._conn:
-            self._insert_coverage(dataset_id, coverage)
+            if append:
+                # both manifests may share one coverage.json: add only records not already stored
+                stored = {r[0] for r in self._conn.execute(
+                    "SELECT payload FROM source_coverage WHERE dataset_id = ?", (dataset_id,))}
+                new = [c.model_dump_json() for c in coverage]
+                new = [p for p in dict.fromkeys(new) if p not in stored]
+                offset = self._conn.execute("SELECT COALESCE(MAX(seq) + 1, 0) FROM source_coverage "
+                                            "WHERE dataset_id = ?", (dataset_id,)).fetchone()[0]
+                self._conn.executemany("INSERT INTO source_coverage VALUES (?, ?, ?)",
+                                       ((dataset_id, offset + i, p) for i, p in enumerate(new)))
+            else:
+                self._insert_coverage(dataset_id, coverage)
             self._create_indexes()
             self._conn.execute("UPDATE dataset_manifest SET status = 'complete' WHERE dataset_id = ?",
                                (dataset_id,))

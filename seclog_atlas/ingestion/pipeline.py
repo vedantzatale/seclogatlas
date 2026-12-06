@@ -251,11 +251,14 @@ def ingest_to_store(
     dedupe_window: int = DEFAULT_DEDUPE_WINDOW,
     progress: Optional[Callable[[int], None]] = None,
     progress_every: int = 1_000_000,
+    append: bool = False,
 ) -> StreamIngestSummary:
     """
     Stream a dataset into an EventStore in batches; memory is bounded by
     batch_size + dedupe_window rows regardless of dataset size. The dataset is
     marked complete only after the last batch, so a crashed load is detectable.
+    With `append`, the manifest's sources are added to an existing complete
+    dataset with the same dataset_id (e.g. process/flows/DNS cut separately).
     """
     from seclog_atlas.ingestion.quality import QualityAccumulator
 
@@ -268,7 +271,7 @@ def ingest_to_store(
     errors: List[ParseErrorRecord] = []
     rows_seen = 0
 
-    store.begin_dataset(manifest.dataset_id, manifest.model_dump_json(), ingest_time)
+    store.begin_dataset(manifest.dataset_id, manifest.model_dump_json(), ingest_time, append=append)
     for kind, item in stream_rows(manifest, ingest_time, stats, dedupe_window=dedupe_window):
         if kind == "event":
             events.append(item)
@@ -285,7 +288,7 @@ def ingest_to_store(
             store.write_batch(events, refs, errors)
             events, refs, errors = [], [], []
     store.write_batch(events, refs, errors)
-    store.finish_dataset(manifest.dataset_id, coverage)
+    store.finish_dataset(manifest.dataset_id, coverage, append=append)
     return StreamIngestSummary(manifest=manifest, stats=stats, coverage=coverage, quality=quality,
                                seconds=time.perf_counter() - started)
 
