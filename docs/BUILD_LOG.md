@@ -243,3 +243,54 @@ Same 346,180-row slice: 11,939 rows/s (2.8×), store 310 MB (was 642 MB + 298 MB
 - Labels: 261 of 273 red-team rows matched an auth event; the 12 unmatched rows are reported, not dropped.
 
 Tests: 219 passing.
+
+**Step 4 — LANL days 11–13 auth (seconds 950,400–1,209,599)**
+- Result: 54,690,768 auth rows, 0 rejected, **288 of 290 red-team rows matched**, peak memory 714 MB, store 50 GB.
+- The logged 316 rows/s is wall-clock time including periods when the laptop slept. While awake, ingestion ran at ~12k rows/s.
+- **Found:** Windows idle sleep paused the job for ~2 h at a time. Fix: `utils/resources.keep_awake()` is now used by every long-running script.
+- 0 duplicates were collapsed. I checked this directly: the first 3 M raw rows contain no exact same-second duplicate lines, which means LANL is already de-duplicated per second. The collapse logic stays for other sources.
+
+**Step 5 — append ingest (commit 6d2b92a)**
+- The process, flow and DNS files for the same window were cut separately (21.6 M / 22.9 M / 0.2 M rows).
+- `ingest_to_store(append=True)` / `scripts/ingest.py --append` adds them to the existing complete dataset:
+  - sources already present are refused
+  - the manifests' files are merged
+  - coverage is added without duplicates
+- Tested: auth plus appended sources gives exactly the same store as a single load.
+
+## Milestone 6 — Behaviour baselines and the five anomaly types (in progress)
+
+Brief items covered here: **user/device baselines, failed-login anomaly detection, unusual access detection, three log sources, five anomaly types**.
+
+**Step 1 — device-behaviour rules on process / flow / DNS (`detection/host_rules.py`)**
+
+| Anomaly type (brief) | Rules |
+|---|---|
+| 1. Failed-login | R001 repeated failures, R002 success after failures, R008 password spray |
+| 2. Unusual access | R003 new user→host, R005 many hosts, **R010** admin-port connection to a never-contacted host (or from a device never seen in training) |
+| 3. Volume | R004 authentication burst, **R011** bytes to newly contacted destinations ≥ max(10 MB, 2 × host's training maximum) |
+| 4. Unusual process | **R009** process new to a host, run by ≤ 3 hosts in training; held 30 min and dropped if ≥ 5 hosts run it by then (software rollout) |
+| 5. DNS reconnaissance | **R012** ≥ max(10, 2 × training maximum) never-resolved names in 1 h |
+
+- **Device baseline:** the `HostBaseline` inside `RuleBaseline` learns, per host, from the training split:
+  - processes run, and the fleet prevalence of each process
+  - destinations contacted and flow history
+  - bytes sent to newly contacted destinations
+  - names resolved
+- It is persisted and versioned (`m6-rules-1.2.0`).
+- Fitting and detection share one online state class, so "new" and "window" mean the same thing in training and in test.
+- **Evaluation population widened to all sources** (`evaluation/population.py`): auth decisions, process starts, flows and DNS lookups, with per-source metrics. Both harnesses changed together. The streamed run still equals the in-memory run byte for byte.
+- R009 alerts are released after the hold, but are stamped with their event time. The streamed harness keeps held events addressable past the normal window.
+- Design fixes found on the demo:
+  - R010 never fired, because attacker hosts have no history. A device never seen in training is now "unknown device".
+  - R011 was silenced because the very first backup counted as "new destination" bytes. Counting now needs 5 flows of history.
+- Demo: a labelled reconnaissance step per incident, plus an IT inventory host as the R012 hard negative.
+- `rule_report.py` now covers R009–R012 and reports signals per validation day.
+
+Synthetic result (details in `docs/evaluation.md`):
+- All-source B0 F1 0.620.
+- **Incident recall 3/3** (the low-and-slow incident is now caught through its process, flow and DNS evidence).
+- No hard negative fires.
+- Auth Isolation Forest got worse (B1 auth F1 0.356) because the validation-chosen threshold is fragile. Addressed next with per-user profiles and sequence features.
+
+Tests: 237 passing (11 new rule tests with hard negatives).

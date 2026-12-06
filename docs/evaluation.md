@@ -10,7 +10,7 @@ Code: `seclog_atlas/evaluation/` (splits, metrics, experiments), `seclog_atlas/d
 | Rule baseline | Fitted on **train** events only; history then grows online. |
 | Isolation Forest | Fitted on **train** rows with known (labelled) positives removed. |
 | Threshold | `max_f1` on **validation** labels (`quantile` if validation has no positives). |
-| Population | **Test-split authentication decisions** (LogOff excluded). Every baseline predicts for exactly this list. |
+| Population | Every baseline predicts for exactly the same list. M4–M5: **test-split authentication decisions** (LogOff excluded). Since M6: **test events on all sources**: auth decisions, process starts, flows and DNS lookups. Metrics are reported overall and per source. |
 | Labels | Used only for the split, dropping known training positives, the validation threshold and metrics. Baselines receive a context object with **no labels**. |
 | Metrics | Precision, recall, F1, PR-AUC (average precision), FPR, plus confusion counts. A metric that cannot be computed is `null`, with the reason under `undefined`. B2 also reports group precision and incident recall. |
 | Partial labels (LANL) | Summary adds a caveat: unlabelled events count as negatives, so precision is a lower bound. |
@@ -68,3 +68,63 @@ B2 groups: 4 alerting, 2 containing attack events (group precision 0.5); inciden
 - Most benign false alarms come from R003 (legitimate first visits to a server).
 
 These are the conventional baselines that the graph, hypothesis and confidence components must be compared against. With three hand-designed test incidents, the numbers mainly verify the implementation; they are not evidence of real-world detection quality.
+
+## Milestone 6 step 1 — four sources, device-behaviour rules R009–R012 (synthetic)
+
+**What changed:**
+- The demo now has process, flow and DNS files next to auth, generated from a separate RNG, so `auth.txt` is byte-identical.
+- Each incident adds cross-source evidence:
+  - reconnaissance (12–16 new DNS names in 15 min)
+  - DNS lookups of the hosts it reaches
+  - a rare tool process on each compromised host
+  - SMB flows
+  - an outbound transfer of 50–150 MB to the attacker host
+- New hard negatives:
+  - a software rollout of P900 on every workstation on day 6
+  - nightly backup flows of 200–800 MB from every server
+  - an IT inventory host that resolves 15 workstation names every morning
+- **The population is now every test event on every source** (`seclog_atlas/evaluation/population.py`):
+  - auth decisions (LogOff excluded)
+  - process starts
+  - flows
+  - DNS lookups
+- Metrics are reported overall and per source (`metrics_by_source` in `summary.json`).
+- The Isolation Forest still scores auth decisions only. Events from other sources have an anomaly score of 0 and are predicted positive only when a rule cites them. Per-source anomaly models are the next step.
+
+**Run:** `python scripts/run_baselines.py --manifest data/demo/dataset_manifest.json --out outputs/baselines` (2026-12-07).
+- Test population: 6,598 events, 111 of them attack events (prevalence 1.68 %).
+- Population by source: auth 3,517 / 39 positives; process 789 / 7; flows 1,705 / 10; DNS 587 / 55.
+- Threshold: 0.6457 (max-F1 on validation; validation F1 0.310).
+
+| Baseline (all sources) | Precision | Recall | F1 | PR-AUC | FPR | Alerts | TP | FP | FN |
+|---|---|---|---|---|---|---|---|---|---|
+| B0 rules | 0.763 | 0.523 | 0.620 | 0.449 | 0.0028 | 76 | 58 | 18 | 53 |
+| B1 rules + IF | 0.435 | 0.577 | 0.496 | 0.503 | 0.0128 | 147 | 64 | 83 | 47 |
+| B2 correlation | 0.529 | 0.577 | 0.552 | 0.535 | 0.0088 | 121 | 64 | 57 | 47 |
+
+| Source | B0 P / R / F1 | B1 F1 | B2 F1 |
+|---|---|---|---|
+| auth | 0.556 / 0.513 / 0.533 | 0.356 | 0.433 |
+| process | 1.000 / 0.286 / 0.444 | 0.444 | 0.444 |
+| flows | 0.750 / 0.600 / 0.667 | 0.667 | 0.667 |
+| DNS | 1.000 / 0.545 / 0.706 | 0.706 | 0.706 |
+
+| Incident (test) | B0 | B1 | B2 |
+|---|---|---|---|
+| INC-004 brute force → lateral | 25/45 | 25/45 | 25/45 |
+| INC-005 low-and-slow | 14/30 | 14/30 | 14/30 |
+| INC-006 password spray | 19/36 | 25/36 | 25/36 |
+
+B2 groups: 15 alerting, 3 containing attack events (group precision 0.2); incident recall **3/3** (was 2/3).
+
+**Reading:**
+- **Low-and-slow guessing (INC-005) is now detected.** The auth rules alone missed it. The attacker's reconnaissance (R012), the tool process (R009), its SMB connection from an unknown device (R010) and the exfiltration transfer (R011) all fire.
+- The new rules are precise on their own sources: DNS 30/30, process 2/2, flows 6/8.
+- Their event-level recall is limited by design:
+  - R009 flags a process the first time it appears on a host, not its repeats.
+  - R012 cites the first 10 new names of a burst, not the rest.
+- None of the hard negatives fires: the rollout, the backups and the inventory host.
+- **The Isolation Forest on auth got worse (B1 auth F1 0.605 → 0.356).**
+  - The new events moved the split cuts, so validation now contains different auth rows.
+  - The max-F1 threshold chosen there (0.646, validation F1 only 0.31) lets in 83 false positives.
+  - This exposes how fragile a threshold picked on a small validation set is. The auth anomaly features (per-user profiles, sequence statistics, peer groups) are the next step and are aimed at exactly this.

@@ -46,9 +46,11 @@ from seclog_atlas.detection.anomaly_detector import AnomalyDetector, fit_detecto
 from seclog_atlas.detection.auth import sanitize_event
 from seclog_atlas.detection.correlation import SEVERITY_RANK
 from seclog_atlas.detection.features import EventFeatureExtractor
+from seclog_atlas.detection.host_rules import HostRuleEngine
 from seclog_atlas.detection.rules import AuthRuleEngine, GapRule, QualityRule, RuleBaseline, RuleBaselineFitter
 from seclog_atlas.evaluation.labels import attack_events
 from seclog_atlas.evaluation.metrics import binary_metrics, group_metrics, per_incident_detection
+from seclog_atlas.evaluation.population import SOURCE_CODE, in_population, metrics_by_source
 from seclog_atlas.evaluation.splits import TimeCuts, campaign_time_cuts, campaigns_from_attacks
 from seclog_atlas.utils.resources import peak_memory_mb
 
@@ -160,6 +162,8 @@ class StreamExperimentResult:
     data_quality_signals: List[DetectionSignal]
     timings: Dict[str, float] = field(default_factory=dict)
     resources: Dict[str, object] = field(default_factory=dict)
+    sources: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=np.int8))
+    metrics_by_source: Dict[str, Dict[str, Dict]] = field(default_factory=dict)
 
     def population_ids(self) -> Iterator[str]:
         with self.population_path.open(encoding="utf-8") as handle:
@@ -207,9 +211,12 @@ def run_streaming_experiment(
     # ---- pass 2: detection, features, Isolation Forest ---------------------------------
     t = time.perf_counter()
     r = config.rules
+    # oldest event a rule signal can cite, relative to the event that completes it
     horizon = max(r.R001.window_seconds, r.R002.window_seconds, r.R004.window_seconds,
-                  r.R005.window_seconds, r.R008.window_seconds) + 1
+                  r.R005.window_seconds, r.R008.window_seconds, r.R011.window_seconds,
+                  r.R012.window_seconds) + 1
     engine = AuthRuleEngine(baseline, config)
+    host_engine = HostRuleEngine(baseline.hosts, config)
     quality = QualityRule(config) if r.R006.enabled else None
     gaps = GapRule(config, baseline) if r.R007.enabled else None
     extractor = EventFeatureExtractor(config)
@@ -222,8 +229,9 @@ def run_streaming_experiment(
 
     pop_path = work / "population.txt"
     pop_file = pop_path.open("w", encoding="utf-8", newline="\n")
-    pop_scores: List[np.ndarray] = []
+    pop_scores: List[Tuple[np.ndarray, np.ndarray]] = []      # (population indices, IF scores) per chunk
     pop_y: List[int] = []
+    pop_src: List[int] = []
     attack_index: Dict[str, int] = {}
     recent: Dict[str, int] = {}
     recent_q: Deque[Tuple[float, str]] = deque()
@@ -240,6 +248,12 @@ def run_streaming_experiment(
 
     def keep_dq(signals: Iterable[DetectionSignal]) -> None:
         dq_signals.extend(s for s in signals if s.created_at >= cut1)
+
+    def keep_rules(signals: Iterable[DetectionSignal]) -> None:
+        for signal in signals:
+            if signal.created_at >= cut1:
+                rule_signals.append(signal)
+                signal_index[signal.signal_id] = tuple(recent[e] for e in signal.event_ids if e in recent)
 
     def score_rows(rows: List[List[float]]) -> np.ndarray:
         return -detector.pipeline.score_samples(np.array(rows, dtype=float))
@@ -262,7 +276,7 @@ def run_streaming_experiment(
         ids = [e.event_id for _, e, _ in test_chunk]
         table = extractor.table(ids, [row for _, _, row in test_chunk])
         scores = -detector.pipeline.score_samples(table.X)
-        pop_scores.append(scores)
+        pop_scores.append((np.array([i for i, _, _ in test_chunk], dtype=np.int64), scores))
         by_id = {e.event_id: e for _, e, _ in test_chunk}
         index_of = {e.event_id: i for i, e, _ in test_chunk}
         for signal in anomaly_signals(detector, table, scores, by_id, config):
@@ -293,29 +307,35 @@ def run_streaming_experiment(
             keep_dq(quality.process(event))
         if gaps is not None:
             keep_dq(gaps.process(event))
-        if not is_decision(event):
-            continue
 
-        row = extractor.row(event)
         eid = event.event_id
         now = when.timestamp()
-        if phase == "test":
+        idx = -1
+        if phase == "test" and in_population(event, excluded_actions):
+            # registered before any rule sees the event, so signals completed by it can cite it
             idx = population
             population += 1
             pop_file.write(eid + "\n")
             pop_y.append(1 if eid in attacks else 0)
+            pop_src.append(SOURCE_CODE[event.source_type])
             if eid in attacks:
                 attack_index[eid] = idx
             recent[eid] = idx
             recent_q.append((now, eid))
-            while recent_q and recent_q[0][0] < now - horizon:
+            # held R009 candidates may be older than the horizon when they are released
+            cutoff = min(now - horizon, host_engine.oldest_held_time)
+            while recent_q and recent_q[0][0] < cutoff:
                 recent.pop(recent_q.popleft()[1], None)
+
+        keep_rules(host_engine.process(event))
+        if not is_decision(event):
+            continue
+
+        row = extractor.row(event)
+        if phase == "test":
             test_chunk.append((idx, event, row))
 
-        for signal in engine.process(event):
-            if signal.created_at >= cut1:
-                rule_signals.append(signal)
-                signal_index[signal.signal_id] = tuple(recent[e] for e in signal.event_ids if e in recent)
+        keep_rules(engine.process(event))
 
         if phase == "train":
             if eid in attacks:
@@ -332,6 +352,7 @@ def run_streaming_experiment(
 
     if phase != "test":
         raise ValueError("The stream ended before the test split; nothing to evaluate")
+    keep_rules(host_engine.finish())
     flush_test()
     pop_file.close()
     if quality is not None:
@@ -341,7 +362,14 @@ def run_streaming_experiment(
     # ---- baselines (vectorised; same definitions as experiments.py) -------------------
     t = time.perf_counter()
     y = np.array(pop_y, dtype=np.int8)
-    test_scores = np.concatenate(pop_scores) if pop_scores else np.empty(0)
+    src = np.array(pop_src, dtype=np.int8)
+    del pop_y, pop_src
+    test_scores = np.zeros(population, dtype=float)       # 0 for rows the model does not cover
+    scored = np.zeros(population, dtype=bool)
+    for idxs, chunk_scores in pop_scores:
+        test_scores[idxs] = chunk_scores
+        scored[idxs] = True
+    del pop_scores
     sev = np.zeros(population, dtype=np.int8)
     for signal in rule_signals:
         rank = SEVERITY_RANK[signal.severity]
@@ -352,7 +380,7 @@ def run_streaming_experiment(
     threshold = float(detector.threshold)
     predictions: Dict[str, np.ndarray] = {"B0": cited.astype(np.int8)}
     scores: Dict[str, np.ndarray] = {"B0": sev / 3}
-    predictions["B1"] = (cited | (test_scores >= threshold)).astype(np.int8)
+    predictions["B1"] = (cited | (scored & (test_scores >= threshold))).astype(np.int8)
     scores["B1"] = test_scores + cited.astype(float)
     groups = correlate_detections(rule_signals + anomaly_sigs, config)
     alerted = np.zeros(population, dtype=bool)
@@ -365,6 +393,7 @@ def run_streaming_experiment(
 
     attacks_in_test = {e: attacks[e] for e in attack_index}
     metrics = {name: binary_metrics(y, predictions[name], scores[name]) for name in STREAM_BASELINES}
+    by_source = metrics_by_source(y, src, predictions, scores)
     per_incident = per_incident_detection(
         attacks_in_test, {name: {e: int(predictions[name][i]) for e, i in attack_index.items()}
                           for name in STREAM_BASELINES})
@@ -385,6 +414,7 @@ def run_streaming_experiment(
         population_path=pop_path, y=y, attacks_in_test=attacks_in_test, predictions=predictions, scores=scores,
         metrics=metrics, groups={"B2": groups}, group_metrics={"B2": group_metrics(groups, attacks_in_test)},
         per_incident=per_incident, data_quality_signals=dq_signals, timings=timings, resources=resources,
+        sources=src, metrics_by_source=by_source,
     )
 
 

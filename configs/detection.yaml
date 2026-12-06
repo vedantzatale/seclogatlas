@@ -3,7 +3,7 @@
 # config is recorded on every detection as config_hash.
 # Defaults follow the sponsor design (Deliverables §4.3.2, §4.3.3).
 
-version: m5-detection-1.1.0
+version: m6-detection-1.2.0
 
 auth:
   # LANL records LogOff separately; it carries no authentication decision.
@@ -56,6 +56,32 @@ rules:
     window_seconds: 1800
     min_users: 5
     severity: medium
+  # ---- device behaviour on process / flow / DNS telemetry (seclog_atlas/detection/host_rules.py)
+  R009:   # rare process on a host (unusual process)
+    enabled: true
+    min_host_history: 20        # process starts the host must have before "new" means anything
+    max_fleet_hosts: 3          # ...and at most this many hosts ran the process in training
+    hold_seconds: 1800          # wait this long before alerting...
+    rollout_min_hosts: 5        # ...and drop it if this many hosts run it by then (software rollout)
+    severity: medium
+  R010:   # administrative-port connection to a host never contacted before (unusual access)
+    enabled: true
+    admin_ports: ["445", "135", "139", "3389", "22", "5985", "5986"]
+    min_src_history: 20
+    severity: low
+  R011:   # large transfer to destinations first contacted within the window (volume)
+    enabled: true
+    window_seconds: 3600
+    min_bytes: 10000000
+    training_multiplier: 2.0
+    min_src_history: 5          # at the very start of the data every destination is "new"
+    severity: medium
+  R012:   # burst of never-before-resolved DNS names (reconnaissance)
+    enabled: true
+    window_seconds: 3600
+    min_new_names: 10
+    training_multiplier: 2.0
+    severity: low
 
 features:
   window_seconds: 600

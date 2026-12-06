@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from seclog_atlas.contracts import SourceType  # noqa: E402
 from seclog_atlas.detection import load_config  # noqa: E402
 from seclog_atlas.detection.auth import sanitize_event  # noqa: E402
+from seclog_atlas.detection.host_rules import HostRuleEngine  # noqa: E402
 from seclog_atlas.detection.rules import AuthRuleEngine, RuleBaselineFitter  # noqa: E402
 from seclog_atlas.evaluation.labels import attack_events  # noqa: E402
 from seclog_atlas.evaluation.splits import campaign_time_cuts, campaigns_from_attacks  # noqa: E402
@@ -38,6 +39,7 @@ from seclog_atlas.utils.resources import keep_awake  # noqa: E402
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "detection.yaml"
 _COMPUTER = re.compile(r"^C\d+\$@")
+HOST_RULES = {"R009", "R010", "R011", "R012"}
 
 
 def account_kind(user: str | None) -> str:
@@ -71,52 +73,65 @@ def main(argv: list[str] | None = None) -> int:
         cut0, cut1 = cuts.cuts
         excluded = set(config.auth.exclude_actions)
 
-        def decisions(before):
-            for event in chronological_stream(store.iter_events(dataset_id, before=before)):
-                event, _ = sanitize_event(event)
-                if event.source_type == SourceType.AUTH and event.event_action not in excluded:
-                    yield event
-
         fitter = RuleBaselineFitter(config)
         for event in chronological_stream(store.iter_events(dataset_id, before=cut0)):
             fitter.add(sanitize_event(event)[0])
-        engine = AuthRuleEngine(fitter.result(), config)
+        baseline = fitter.result()
+        engine = AuthRuleEngine(baseline, config)
+        host_engine = HostRuleEngine(baseline.hosts, config)
 
         per_rule = defaultdict(Counter)
         kinds = defaultdict(Counter)
-        accounts = defaultdict(Counter)
-        validation_decisions = validation_attacks = 0
-        for event in decisions(cut1):
-            in_validation = event.event_time >= cut0
-            if in_validation:
-                validation_decisions += 1
-                validation_attacks += event.event_id in attacks
-            for signal in engine.process(event):
+        subjects = defaultdict(Counter)
+        validation_events = Counter()
+        validation_attacks = Counter()
+
+        def record(signals, event):
+            for signal in signals:
                 if signal.created_at < cut0:
                     continue
                 rule = signal.detector_id
                 per_rule[rule]["signals"] += 1
                 per_rule[rule]["with_attack"] += any(e in attacks for e in signal.event_ids)
                 per_rule[rule]["cited_events"] += len(signal.event_ids)
-                subject = event.user_id if rule != "R008" else event.src_host_id
-                kinds[rule][account_kind(event.user_id)] += 1
-                accounts[rule][subject or "?"] += 1
+                if rule in HOST_RULES:          # held signals are released on a later, unrelated event
+                    subject = signal.entity_ids[0]
+                else:
+                    subject = event.user_id if rule != "R008" else event.src_host_id
+                    kinds[rule][account_kind(event.user_id)] += 1
+                subjects[rule][subject or "?"] += 1
 
+        for event in chronological_stream(store.iter_events(dataset_id, before=cut1)):
+            event, _ = sanitize_event(event)
+            if event.event_time >= cut0:
+                validation_events[event.source_type.value] += 1
+                validation_attacks[event.source_type.value] += event.event_id in attacks
+            record(host_engine.process(event), event)
+            if event.source_type == SourceType.AUTH and event.event_action not in excluded:
+                record(engine.process(event), event)
+        record(host_engine.finish(), event)
+
+    days = (cut1 - cut0).total_seconds() / 86_400
     report = {
         "dataset_id": dataset_id, "config_hash": config.config_hash, "split": cuts.to_dict(),
-        "validation_auth_decisions": validation_decisions, "validation_attack_events": validation_attacks,
-        "rules": {rule: {**dict(per_rule[rule]), "by_account_kind": dict(kinds[rule]),
-                         "top_subjects": accounts[rule].most_common(10)} for rule in sorted(per_rule)},
+        "validation_days": round(days, 3),
+        "validation_events_by_source": dict(validation_events),
+        "validation_attack_events_by_source": dict(validation_attacks),
+        "rules": {rule: {**dict(per_rule[rule]),
+                         "signals_per_day": round(per_rule[rule]["signals"] / days, 1) if days else None,
+                         "by_account_kind": dict(kinds[rule]),
+                         "top_subjects": subjects[rule].most_common(10)} for rule in sorted(per_rule)},
         "note": "Validation window only; test events were not read.",
     }
     text = json.dumps(report, indent=2)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")
-    print(f"validation: {validation_decisions:,} auth decisions, {validation_attacks} attack events")
-    print(f"{'rule':<6}{'signals':>9}{'w/attack':>10}  account kinds")
+    print(f"validation: {days:.2f} days, events {dict(validation_events)}, attack events {dict(validation_attacks)}")
+    print(f"{'rule':<6}{'signals':>9}{'per day':>9}{'w/attack':>10}  account kinds")
     for rule, row in report["rules"].items():
-        print(f"{rule:<6}{row.get('signals', 0):>9}{row.get('with_attack', 0):>10}  {row['by_account_kind']}")
+        print(f"{rule:<6}{row.get('signals', 0):>9}{row['signals_per_day']:>9}{row.get('with_attack', 0):>10}  "
+              f"{row['by_account_kind']}")
     return 0
 
 

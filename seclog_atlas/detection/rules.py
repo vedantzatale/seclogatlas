@@ -11,6 +11,10 @@ Explainable detection rules R001-R008 (FR-10 to FR-13, CR-01).
 | R006 | >= 30% of >= 10 events in a source-hour have parse quality < 0.7 or missing core | data quality |
 | R007 | a source is silent for more than 3600 s                                          | data quality |
 | R008 | one source host fails against >= 5 distinct accounts within 1800 s (spray)        | security     |
+| R009 | rare process on a host (process telemetry; see host_rules.py)                     | security     |
+| R010 | administrative-port connection to a never-contacted host (flows)                  | security     |
+| R011 | large transfer to newly contacted destinations (flows)                            | security     |
+| R012 | burst of never-before-resolved DNS names (DNS)                                    | security     |
 
 A rule match is a signal for review, not proof of compromise. All counts use
 event multiplicity (collapsed duplicate rows). Rules that compare with "normal"
@@ -36,15 +40,16 @@ from typing import Deque, Dict, List, Optional, Sequence, Set
 from seclog_atlas.contracts import DetectionSignal, DetectorType, NormalizedEvent, SignalCategory, SourceType
 from seclog_atlas.detection.auth import auth_decisions, chronological, is_failure, is_success, missing_core_fields, parse_quality
 from seclog_atlas.detection.config import DetectionConfig
+from seclog_atlas.detection.host_rules import HostBaseline, HostBaselineFitter, HostRuleEngine
 from seclog_atlas.detection.signals import build_signal, sort_signals
 from seclog_atlas.detection.windows import Episodes, ts, windows_by_key
 
-RULES_VERSION = "m5-rules-1.1.0"
+RULES_VERSION = "m6-rules-1.2.0"
 
 
 @dataclass
 class RuleBaseline:
-    """Per-user behaviour and per-source arrival gaps learned from the training split only."""
+    """Per-user and per-host behaviour and per-source arrival gaps learned from the training split only."""
     config_hash: str
     trained_events: int = 0
     user_event_counts: Dict[str, int] = field(default_factory=dict)
@@ -52,6 +57,7 @@ class RuleBaseline:
     user_max_events_window: Dict[str, int] = field(default_factory=dict)
     user_max_hosts_window: Dict[str, int] = field(default_factory=dict)
     source_max_gap_seconds: Dict[str, float] = field(default_factory=dict)
+    hosts: HostBaseline = field(default_factory=HostBaseline)
     version: str = RULES_VERSION
 
     def to_json(self) -> str:
@@ -62,6 +68,7 @@ class RuleBaseline:
             "user_max_events_window": self.user_max_events_window,
             "user_max_hosts_window": self.user_max_hosts_window,
             "source_max_gap_seconds": self.source_max_gap_seconds,
+            "hosts": self.hosts.to_dict(),
         }, indent=2, sort_keys=True)
 
     @classmethod
@@ -76,6 +83,7 @@ class RuleBaseline:
             user_max_events_window=data["user_max_events_window"],
             user_max_hosts_window=data["user_max_hosts_window"],
             source_max_gap_seconds=data["source_max_gap_seconds"],
+            hosts=HostBaseline.from_dict(data["hosts"]),
         )
 
 
@@ -90,9 +98,11 @@ class RuleBaselineFitter:
         self._counts: Counter = Counter()
         self._last_seen: Dict[str, float] = {}
         self._daily_max_gap: Dict[str, Dict[int, float]] = defaultdict(dict)
+        self._hosts = HostBaselineFitter(config)
 
     def add(self, event: NormalizedEvent) -> None:
         now = ts(event)
+        self._hosts.add(event)
         source = event.source_type.value
         previous = self._last_seen.get(source)
         if previous is not None:
@@ -128,6 +138,7 @@ class RuleBaselineFitter:
         for source, daily in sorted(self._daily_max_gap.items()):
             values = sorted(daily.values(), reverse=True)
             self.baseline.source_max_gap_seconds[source] = values[1] if len(values) >= 3 else values[0]
+        self.baseline.hosts = self._hosts.result()
         return self.baseline
 
 
@@ -141,12 +152,16 @@ def fit_rule_baseline(train_events: Sequence[NormalizedEvent], config: Detection
 def detect_rule_matches(
     events: Sequence[NormalizedEvent], baseline: RuleBaseline, config: DetectionConfig,
 ) -> List[DetectionSignal]:
-    """Run R001-R008 over `events` (any order; processed chronologically)."""
+    """Run R001-R012 over `events` (any order; processed chronologically)."""
     signals: List[DetectionSignal] = []
     engine = AuthRuleEngine(baseline, config)
     for event in chronological(auth_decisions(events, config)):
         signals += engine.process(event)
     ordered = chronological(events)
+    hosts = HostRuleEngine(baseline.hosts, config)
+    for event in ordered:
+        signals += hosts.process(event)
+    signals += hosts.finish()
     if config.rules.R006.enabled:
         rule = QualityRule(config)
         for event in ordered:

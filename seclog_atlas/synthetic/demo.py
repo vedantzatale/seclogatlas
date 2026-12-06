@@ -23,10 +23,12 @@ come from a SEPARATE seeded RNG, so auth.txt is byte-identical with or without t
 - benign: per-user habitual processes on the workstation, service processes on
   servers, workstation->server flows (SMB/Kerberos/HTTP sizes), DNS lookups of usual servers
 - hard negatives: a software rollout (new process P900 on every workstation on day 6),
-  nightly backup flows of hundreds of MB from servers to C600
-- attack steps, inside each incident's time span: DNS lookups of hosts about to be
-  reached, a rare tool process (P7xx) on compromised hosts, SMB flows to new hosts,
-  and an outbound transfer to the attacker host after the final step
+  nightly backup flows of hundreds of MB from servers to C600, an IT inventory host
+  (C602) resolving 15 workstation names every morning
+- attack steps: reconnaissance (the attacker host resolves 12-16 server names in the
+  15 minutes before the first attempt), DNS lookups of hosts about to be reached, a rare
+  tool process (P7xx) on compromised hosts, SMB flows to new hosts, and an outbound
+  transfer to the attacker host after the final step
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ SOURCE_FILES = {   # stem -> (manifest source type, columns)
 }
 ROLLOUT_PROCESS = "P900"
 BACKUP_HOST = "C600"
+INVENTORY_HOST = "C602"
 
 
 @dataclass(frozen=True)
@@ -281,6 +284,8 @@ def _other_sources(config: DemoConfig, auth_rows: List[Row], usual, servers) -> 
     service_procs = ["P1", "P2", "P3"]
 
     # servers: service processes every morning; nightly backup transfers (hard negative: large volume)
+    # IT inventory host: resolves 15 workstation names every morning (hard negative: many DNS names)
+    workstations = [f"C{100 + i}" for i in range(1, config.users + 1)]
     for day in range(config.days):
         base = day * DAY
         for server in servers:
@@ -288,6 +293,8 @@ def _other_sources(config: DemoConfig, auth_rows: List[Row], usual, servers) -> 
                 s.proc(base + 30 + rng.randint(0, 120), f"{server}$@DOM1", server, name)
             t = base + HOUR + rng.randint(0, 600)
             s.flow(t, server, BACKUP_HOST, "445", rng.randint(200_000_000, 800_000_000), duration=rng.randint(60, 300))
+        for k, name in enumerate(rng.sample(workstations, 15)):
+            s.dns(base + 7 * HOUR + k * 30, INVENTORY_HOST, name)
 
     # users: habitual processes at the first logon of the day, end at log-off; flows and DNS for server logons
     first_logon: Dict[Tuple[str, int], int] = {}
@@ -325,7 +332,11 @@ def _other_sources(config: DemoConfig, auth_rows: List[Row], usual, servers) -> 
         tool = f"P7{incident_no:02d}"
         attacker = f"C{900 + incident_no}"
         successes = [step for step in steps if step[4]]
-        last_t = max(step[0] for step in steps)
+        first_t, last_t = min(step[0] for step in steps), max(step[0] for step in steps)
+        # reconnaissance: the attacker host resolves many server names shortly before the first attempt
+        recon = rng.sample(servers, rng.randint(12, 16))
+        for k, name in enumerate(recon):
+            s.dns(first_t - 900 + k * 40 + rng.randint(0, 20), attacker, name, label=label)
         for t, user, src, dst, _ in successes:
             s.dns(t - 1, src, dst, label=label)
             s.flow(t, src, dst, "445", rng.randint(2_000, 20_000), label=label)

@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from seclog_atlas.contracts import Severity
 
 DEFAULT_CONFIG: Dict[str, Any] = {
-    "version": "m5-detection-1.1.0",
+    "version": "m6-detection-1.2.0",
     "auth": {"exclude_actions": ["auth_logoff"]},
     "rules": {
         "R001": {"enabled": True, "min_failures": 5, "window_seconds": 600, "severity": "medium"},
@@ -33,6 +33,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                  "parse_quality_below": 0.7, "severity": "info", "max_cited_events": 100},
         "R007": {"enabled": True, "max_silence_seconds": 3600, "training_multiplier": 1.5, "severity": "info"},
         "R008": {"enabled": True, "window_seconds": 1800, "min_users": 5, "severity": "medium"},
+        "R009": {"enabled": True, "min_host_history": 20, "max_fleet_hosts": 3, "hold_seconds": 1800,
+                 "rollout_min_hosts": 5, "severity": "medium"},
+        "R010": {"enabled": True, "admin_ports": ["445", "135", "139", "3389", "22", "5985", "5986"],
+                 "min_src_history": 20, "severity": "low"},
+        "R011": {"enabled": True, "window_seconds": 3600, "min_bytes": 10_000_000, "training_multiplier": 2.0,
+                 "min_src_history": 5, "severity": "medium"},
+        "R012": {"enabled": True, "window_seconds": 3600, "min_new_names": 10, "training_multiplier": 2.0,
+                 "severity": "low"},
     },
     "features": {"window_seconds": 600, "use_hour_of_day": True},
     "anomaly": {"n_estimators": 200, "max_samples": "auto", "random_state": 42, "severity": "medium",
@@ -103,6 +111,33 @@ class R008Config(RuleBase):
     min_users: int = Field(..., ge=2)
 
 
+class R009Config(RuleBase):
+    # A process new to a host is held for hold_seconds; if by then >= rollout_min_hosts hosts
+    # run it, it is a software rollout and the candidate is dropped.
+    min_host_history: int = Field(..., ge=0)
+    max_fleet_hosts: int = Field(..., ge=0)
+    hold_seconds: int = Field(..., ge=0)
+    rollout_min_hosts: int = Field(..., ge=2)
+
+
+class R010Config(RuleBase):
+    admin_ports: List[str] = Field(..., min_length=1)
+    min_src_history: int = Field(..., ge=0)
+
+
+class R011Config(RuleBase):
+    window_seconds: int = Field(..., ge=1)
+    min_bytes: int = Field(..., ge=1)
+    training_multiplier: float = Field(..., gt=0)
+    min_src_history: int = Field(..., ge=0)   # flows before "new destination" means anything
+
+
+class R012Config(RuleBase):
+    window_seconds: int = Field(..., ge=1)
+    min_new_names: int = Field(..., ge=1)
+    training_multiplier: float = Field(..., gt=0)
+
+
 class RulesConfig(_Strict):
     R001: R001Config
     R002: R002Config
@@ -112,6 +147,10 @@ class RulesConfig(_Strict):
     R006: R006Config
     R007: R007Config
     R008: R008Config
+    R009: R009Config
+    R010: R010Config
+    R011: R011Config
+    R012: R012Config
 
 
 class FeaturesConfig(_Strict):

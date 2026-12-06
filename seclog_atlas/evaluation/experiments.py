@@ -57,7 +57,15 @@ from seclog_atlas.detection.correlation import CORRELATOR_VERSION, SEVERITY_RANK
 from seclog_atlas.detection.features import FEATURE_VERSION
 from seclog_atlas.detection.rules import RULES_VERSION
 from seclog_atlas.evaluation.labels import attack_events, load_dataset_labels
+from seclog_atlas.detection.auth import chronological
 from seclog_atlas.evaluation.metrics import binary_metrics, group_metrics, per_incident_detection
+from seclog_atlas.evaluation.population import (
+    POPULATION_DESCRIPTION,
+    SOURCE_CODE,
+    in_population,
+    metrics_by_source,
+    population_counts,
+)
 from seclog_atlas.evaluation.splits import Split, chronological_campaign_split
 from seclog_atlas.ingestion import DatasetManifest, IngestionResult, ingest_dataset
 
@@ -112,10 +120,10 @@ def train_models(
 class BaselineContext:
     """Everything a baseline may use. Deliberately contains no labels."""
     config: DetectionConfig
-    population: List[str]                         # test auth-decision event IDs, in order
+    population: List[str]                         # test event IDs (population.in_population), canonical order
     events_by_id: Dict[str, NormalizedEvent]
     rule_signals: List[DetectionSignal]           # security rule signals citing >= 1 test event
-    test_scores: Dict[str, float]                 # Isolation Forest raw scores for the population
+    test_scores: Dict[str, float]                 # Isolation Forest raw scores for the rows the model covers
     threshold: float
     anomaly_signals: List[DetectionSignal]        # IF signals for test rows >= threshold
 
@@ -148,9 +156,12 @@ def _b0(ctx: BaselineContext) -> BaselineOutput:
 
 
 def _b1(ctx: BaselineContext) -> BaselineOutput:
+    # Events without an anomaly score (sources the model does not cover) score 0 and are
+    # predicted positive only when a rule cites them.
     sev = _rule_severity(ctx)
-    pred = {e: int(e in sev or ctx.test_scores[e] >= ctx.threshold) for e in ctx.population}
-    scores = {e: ctx.test_scores[e] + (1.0 if e in sev else 0.0) for e in ctx.population}
+    scored = ctx.test_scores
+    pred = {e: int(e in sev or (e in scored and scored[e] >= ctx.threshold)) for e in ctx.population}
+    scores = {e: ctx.test_scores.get(e, 0.0) + (1.0 if e in sev else 0.0) for e in ctx.population}
     return pred, scores, None
 
 
@@ -187,6 +198,8 @@ class ExperimentResult:
     per_incident: Dict[str, Dict[str, int]]
     data_quality_signals: List[DetectionSignal]
     timings: Dict[str, float] = field(default_factory=dict)
+    sources: List[int] = field(default_factory=list)            # SOURCE_CODE per population row
+    metrics_by_source: Dict[str, Dict[str, Dict]] = field(default_factory=dict)
 
 
 def run_experiment(
@@ -205,7 +218,10 @@ def run_experiment(
     by_id = {e.event_id: e for e in clean}
     test_ids = trained.split.ids("test")
     test_table = trained.features.subset(test_ids)
-    population = list(test_table.row_ids)
+    excluded = set(config.auth.exclude_actions)
+    ordered = chronological(clean)
+    population = [e.event_id for e in ordered if e.event_id in test_ids and in_population(e, excluded)]
+    sources = [SOURCE_CODE[by_id[e].source_type] for e in population]
     test_scores = score(trained.detector, test_table)
     all_rules = detect_rule_matches(clean, trained.rule_baseline, config)
     rule_signals = [s for s in all_rules
@@ -214,7 +230,7 @@ def run_experiment(
                     if s.category == SignalCategory.DATA_QUALITY and any(e in test_ids for e in s.event_ids)]
     ctx = BaselineContext(
         config=config, population=population, events_by_id=by_id, rule_signals=rule_signals,
-        test_scores=dict(zip(population, (float(s) for s in test_scores))),
+        test_scores=dict(zip(test_table.row_ids, (float(s) for s in test_scores))),
         threshold=float(trained.detector.threshold),
         anomaly_signals=anomaly_signals(trained.detector, test_table, test_scores, by_id, config),
     )
@@ -223,7 +239,8 @@ def run_experiment(
     y = [1 if e in attacks else 0 for e in population]
     names = list(baselines) if baselines else list(_REGISTRY)
     predictions, scores, metrics, groups, gmetrics = {}, {}, {}, {}, {}
-    attacks_in_test = {e: i for e, i in attacks.items() if e in set(population)}
+    in_test = set(population)
+    attacks_in_test = {e: i for e, i in attacks.items() if e in in_test}
     for name in names:
         t = time.perf_counter()
         pred, sc, grp = _REGISTRY[name][1](ctx)
@@ -234,12 +251,14 @@ def run_experiment(
             gmetrics[name] = group_metrics(grp, attacks_in_test)
         timings[f"{name}_s"] = round(time.perf_counter() - t, 3)
 
+    by_source = metrics_by_source(y, sources, {n: [predictions[n][e] for e in population] for n in names},
+                                  {n: [scores[n][e] for e in population] for n in names})
     return ExperimentResult(
         dataset_id=dataset_id, label_completeness=label_completeness, config=config, trained=trained,
         population=population, y=y, attacks_in_test=attacks_in_test, predictions=predictions, scores=scores,
         metrics=metrics, groups=groups, group_metrics=gmetrics,
         per_incident=per_incident_detection(attacks_in_test, predictions),
-        data_quality_signals=data_quality, timings=timings,
+        data_quality_signals=data_quality, timings=timings, sources=sources, metrics_by_source=by_source,
     )
 
 
@@ -257,14 +276,16 @@ def summary(result: ExperimentResult) -> Dict:
         "harness_version": HARNESS_VERSION,
         "label_completeness": result.label_completeness,
         "label_caveat": caveat,
-        "population": "test-split authentication decisions (LogOff excluded)",
+        "population": POPULATION_DESCRIPTION,
         "population_rows": len(result.y),
         "population_positives": int(np.sum(result.y)),
+        "population_by_source": population_counts(result.y, result.sources),
         "prevalence": round(int(np.sum(result.y)) / len(result.y), 6) if len(result.y) else None,
         "split": trained.split.to_dict(),
         "threshold": {"value": trained.detector.threshold, **trained.detector.threshold_meta},
         "baselines": {name: desc for name, desc in registered_baselines().items() if name in result.metrics},
         "metrics": result.metrics,
+        "metrics_by_source": result.metrics_by_source,
         "group_metrics": result.group_metrics,
         "per_incident": result.per_incident,
         "data_quality_detections_in_test": len(result.data_quality_signals),
