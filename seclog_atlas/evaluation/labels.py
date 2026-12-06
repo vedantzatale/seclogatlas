@@ -20,20 +20,32 @@ from seclog_atlas.contracts import EvaluationLabel, NormalizedEvent, RawEventRef
 from seclog_atlas.ingestion.manifest import DatasetManifest
 
 
-def load_lanl_redteam(path: Path, manifest: DatasetManifest, events: Iterable[NormalizedEvent]) -> List[EvaluationLabel]:
-    """Read the (small) red-team file first, then make one streaming pass over events."""
-    rows: List[Tuple[str, str, str, str]] = []
+RedteamKey = Tuple[str, str, str, str]                  # (raw time, user, source computer, destination computer)
+RedteamLookup = Callable[[RedteamKey], List[str]]       # key -> matching auth event IDs (e.g. an indexed SQL query)
+
+
+def load_lanl_redteam(path: Path, manifest: DatasetManifest, events: Optional[Iterable[NormalizedEvent]] = None,
+                      lookup: Optional[RedteamLookup] = None) -> List[EvaluationLabel]:
+    """
+    Read the (small) red-team file, then match each row either with `lookup`
+    (indexed, for large stores) or with one streaming pass over `events`.
+    """
+    rows: List[RedteamKey] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             time_raw, user, src, dst = (part.strip() for part in line.split(","))
             rows.append((time_raw, user, src, dst))
     wanted = set(rows)
-    index: Dict[Tuple[str, str, str, str], List[str]] = defaultdict(list)
-    for event in events:
-        if event.source_type == SourceType.AUTH:
-            key = (event.event_time_raw, event.user_id or "", event.src_host_id or "", event.dst_host_id or "")
-            if key in wanted:
-                index[key].append(event.event_id)
+    index: Dict[RedteamKey, List[str]] = defaultdict(list)
+    if lookup is not None:
+        for key in sorted(wanted):
+            index[key] = list(lookup(key))
+    else:
+        for event in events or ():
+            if event.source_type == SourceType.AUTH:
+                key = (event.event_time_raw, event.user_id or "", event.src_host_id or "", event.dst_host_id or "")
+                if key in wanted:
+                    index[key].append(event.event_id)
 
     labels: List[EvaluationLabel] = []
     for time_raw, user, src, dst in rows:
@@ -100,11 +112,13 @@ RefSource = Union[Iterable[RawEventReference], Callable[[], Iterable[RawEventRef
 
 def load_dataset_labels(
     manifest: DatasetManifest, events: EventSource, raw_references: RefSource,
+    redteam_lookup: Optional[RedteamLookup] = None,
 ) -> List[EvaluationLabel]:
     """
     `events` and `raw_references` are lists, or zero-argument callables returning a
     fresh iterator (e.g. EventStore.iter_events) so large datasets are streamed and
-    can be read more than once.
+    can be read more than once. `redteam_lookup` replaces the event pass for LANL
+    red-team matching (see storage.EventStore.redteam_lookup).
     """
     def fresh(source):
         return source() if callable(source) else source
@@ -116,7 +130,10 @@ def load_dataset_labels(
         scenario = root / "scenario.json"
         label_csv = root / "labels.csv"
         if redteam.exists():
-            labels += load_lanl_redteam(redteam, manifest, fresh(events))
+            if redteam_lookup is not None:
+                labels += load_lanl_redteam(redteam, manifest, lookup=redteam_lookup)
+            else:
+                labels += load_lanl_redteam(redteam, manifest, fresh(events))
         if scenario.exists():
             labels += load_scenario_labels(scenario, manifest, fresh(raw_references))
         if label_csv.exists():

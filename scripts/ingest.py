@@ -28,7 +28,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from seclog_atlas.evaluation.labels import load_dataset_labels  # noqa: E402
-from seclog_atlas.ingestion import DatasetManifest, ingest_to_store, quality_report, render_quality_markdown  # noqa: E402
+from seclog_atlas.ingestion import (  # noqa: E402
+    DatasetManifest,
+    ingest_to_store,
+    parse_timestamp,
+    quality_report,
+    render_quality_markdown,
+)
 from seclog_atlas.ingestion.pipeline import DEFAULT_BATCH_SIZE, DEFAULT_DEDUPE_WINDOW  # noqa: E402
 from seclog_atlas.storage import EventStore, LabelStore, write_events_jsonl, write_jsonl  # noqa: E402
 from seclog_atlas.utils.resources import keep_awake, peak_memory_mb  # noqa: E402
@@ -75,8 +81,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {source.value:<8} read={stat.rows_read} events={stat.events} rejected={stat.rejected}")
 
         if args.labels:
+            to_time = lambda raw: parse_timestamp(raw, manifest.time_basis, manifest.time_anchor_utc)[0]  # noqa: E731
             labels = load_dataset_labels(manifest, lambda: store.iter_events(manifest.dataset_id),
-                                         lambda: store.iter_raw_references(manifest.dataset_id))
+                                         lambda: store.iter_raw_references(manifest.dataset_id),
+                                         redteam_lookup=store.redteam_lookup(manifest.dataset_id, to_time))
             with LabelStore(out / "labels.sqlite") as label_store:
                 label_store.replace_labels(manifest.dataset_id, labels)
             matched = sum(1 for l in labels if l.event_id)

@@ -399,6 +399,23 @@ class EventStore:
             f"SELECT COUNT(*) FROM normalized_event WHERE dataset_id = ? AND event_time_us >= ? "
             f"AND event_time_us {op} ?", (dataset_id, _us(start), _us(end))).fetchone()[0]
 
+    def redteam_lookup(self, dataset_id: str, to_time):
+        """
+        Indexed matcher for LANL red-team rows: key (raw time, user, src, dst) -> auth event IDs.
+        `to_time` converts the raw time to the event's UTC datetime (manifest time basis).
+        Compares the raw time text too, so it matches exactly what the streaming matcher does.
+        """
+        def lookup(key):
+            time_raw, user, src, dst = key
+            t = _us(to_time(time_raw))
+            rows = self._conn.execute(
+                "SELECT event_id, extra FROM normalized_event WHERE dataset_id = ? AND event_time_us = ? "
+                "AND source_type = 'auth' AND IFNULL(user_id, '') = ? AND IFNULL(src_host_id, '') = ? "
+                "AND IFNULL(dst_host_id, '') = ? ORDER BY source_rank, line_number",
+                (dataset_id, t, user, src, dst))
+            return [event_id for event_id, extra in rows if json.loads(extra).get("event_time_raw") == time_raw]
+        return lookup
+
     def event_times(self, event_ids: Iterable[str]) -> dict:
         ids = list(event_ids)
         out = {}

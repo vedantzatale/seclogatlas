@@ -74,6 +74,22 @@ def test_labels_from_store_streams_match_in_memory_labels(tmp_path, demo_manifes
     assert sum(1 for l in streamed if l.event_id) == 13          # a 4-day demo holds only INC-001
 
 
+def test_indexed_redteam_matching_equals_streaming_matching(tmp_path):
+    from seclog_atlas.ingestion import parse_timestamp
+
+    manifest = DatasetManifest.load(FIXTURE_MANIFEST)
+    expected = ingest_dataset(manifest, INGEST_TIME)
+    store, _ = _stream(manifest, tmp_path / "s.sqlite")
+    with store:
+        lookup = store.redteam_lookup(
+            manifest.dataset_id, lambda raw: parse_timestamp(raw, manifest.time_basis, manifest.time_anchor_utc)[0])
+        indexed = load_dataset_labels(manifest, lambda: iter(()), lambda: store.iter_raw_references(
+            manifest.dataset_id), redteam_lookup=lookup)
+    streamed = load_dataset_labels(manifest, expected.events, expected.raw_references)
+    assert indexed == streamed
+    assert any(l.label_source == "lanl_redteam" and l.event_id for l in indexed)
+
+
 def test_trusted_bulk_read_equals_validated_read(tmp_path, demo_manifest):
     """iter_events skips re-validation for speed; every object must equal a validated rebuild."""
     store, _ = _stream(demo_manifest, tmp_path / "s.sqlite")
