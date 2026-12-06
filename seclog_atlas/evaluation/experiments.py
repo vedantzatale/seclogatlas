@@ -103,7 +103,7 @@ def train_models(
     split = chronological_campaign_split(clean, attacks, fractions)
     train_ids, val_ids = split.ids("train"), split.ids("validation")
     baseline = fit_rule_baseline([e for e in clean if e.event_id in train_ids], config)
-    table = extract_event_features(clean, config)
+    table = extract_event_features(clean, config, baseline)
     train_table, val_table = table.subset(train_ids), table.subset(val_ids)
     known_positives = {r for r in train_table.row_ids if r in attacks}
     detector = fit_detector(train_table, config, exclude_row_ids=known_positives)

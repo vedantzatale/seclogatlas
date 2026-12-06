@@ -219,7 +219,7 @@ def run_streaming_experiment(
     host_engine = HostRuleEngine(baseline.hosts, config)
     quality = QualityRule(config) if r.R006.enabled else None
     gaps = GapRule(config, baseline) if r.R007.enabled else None
-    extractor = EventFeatureExtractor(config)
+    extractor = EventFeatureExtractor(config, baseline)
     sampler = _Reservoir(profile.train_sample_max, config.anomaly.random_state)
     train_positives = 0
     detector: Optional[AnomalyDetector] = None

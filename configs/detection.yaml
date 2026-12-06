@@ -87,6 +87,9 @@ features:
   window_seconds: 600
   # Hour-of-day is meaningless for LANL relative timestamps; set false for LANL runs.
   use_hour_of_day: true
+  peer_groups: 12             # k-means clusters of users by the hosts they access (0 disables)
+  sequence_smoothing: 0.5     # additive smoothing for the per-user destination-transition model
+  sketch_width: 4194304       # count-min sketch columns (2 rows x 4 bytes each = 32 MB)
 
 anomaly:
   n_estimators: 200

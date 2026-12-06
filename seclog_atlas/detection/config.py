@@ -42,7 +42,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "R012": {"enabled": True, "window_seconds": 3600, "min_new_names": 10, "training_multiplier": 2.0,
                  "severity": "low"},
     },
-    "features": {"window_seconds": 600, "use_hour_of_day": True},
+    "features": {"window_seconds": 600, "use_hour_of_day": True, "peer_groups": 12,
+                 "sequence_smoothing": 0.5, "sketch_width": 4_194_304},
     "anomaly": {"n_estimators": 200, "max_samples": "auto", "random_state": 42, "severity": "medium",
                 "explanation_top_k": 3},
     "threshold": {"policy": "auto", "quantile": 0.99, "fixed": None},
@@ -156,6 +157,9 @@ class RulesConfig(_Strict):
 class FeaturesConfig(_Strict):
     window_seconds: int = Field(..., ge=1)
     use_hour_of_day: bool
+    peer_groups: int = Field(..., ge=0)               # k-means clusters of users by host access; 0 disables
+    sequence_smoothing: float = Field(..., gt=0)      # additive smoothing of the destination-transition model
+    sketch_width: int = Field(..., ge=1024)           # count-min sketch columns for transition counts (memory)
 
 
 class AnomalyConfig(_Strict):

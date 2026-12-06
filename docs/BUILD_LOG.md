@@ -294,3 +294,23 @@ Synthetic result (details in `docs/evaluation.md`):
 - Auth Isolation Forest got worse (B1 auth F1 0.356) because the validation-chosen threshold is fragile. Addressed next with per-user profiles and sequence features.
 
 Tests: 237 passing (11 new rule tests with hard negatives).
+
+**Step 2 — behavioural-baseline features: profiles, sequence statistics, peer-group clustering**
+
+Brief items covered: **sequence statistics, clustering, user baselines, anomaly scoring**.
+
+| File | Change |
+|---|---|
+| `detection/peers.py` | Users clustered on training host access: TF-IDF + L2 + seeded MiniBatchKMeans (k = `features.peer_groups`, default 12). Deterministic: sorted users and hosts, fixed seed |
+| `detection/rules.py` | `RuleBaseline.peer_groups` is fitted at the end of the training pass and persisted |
+| `detection/features.py` | Five new features: `user_dst_rarity`, `user_seq_surprisal`, `user_consecutive_failures`, `peer_dst_share`, `dst_popularity` (`m6-features-2.0.0`). Transition counts go in a 2 × 4 M count-min sketch (32 MB, CRC32 hashes so they are stable across processes; it can only overcount, so errors make hops look *less* surprising) |
+| harnesses, `run_detection.py` | The feature extractor receives the fitted baseline, so peer groups come from training only |
+
+- Memory: the per-pair counters have the same cardinality as the old user-host set. The only fixed new cost is the 32 MB sketch.
+- Synthetic result:
+  - auth B1 F1 0.356 → 0.578 (Isolation Forest false positives roughly halved)
+  - auth B2 F1 0.433 → 0.693
+  - validation F1 for threshold selection 0.31 → 0.56
+- Remaining gap: the conventional correlator does not join INC-005's cross-source evidence (B2 catches 4 of 30). That is Milestone 7.
+
+Tests: 242 passing (5 new feature tests, including peer groups, surprisal arithmetic and the sketch's no-undercount guarantee).

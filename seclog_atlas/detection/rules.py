@@ -41,6 +41,7 @@ from seclog_atlas.contracts import DetectionSignal, DetectorType, NormalizedEven
 from seclog_atlas.detection.auth import auth_decisions, chronological, is_failure, is_success, missing_core_fields, parse_quality
 from seclog_atlas.detection.config import DetectionConfig
 from seclog_atlas.detection.host_rules import HostBaseline, HostBaselineFitter, HostRuleEngine
+from seclog_atlas.detection.peers import fit_peer_groups
 from seclog_atlas.detection.signals import build_signal, sort_signals
 from seclog_atlas.detection.windows import Episodes, ts, windows_by_key
 
@@ -58,6 +59,7 @@ class RuleBaseline:
     user_max_hosts_window: Dict[str, int] = field(default_factory=dict)
     source_max_gap_seconds: Dict[str, float] = field(default_factory=dict)
     hosts: HostBaseline = field(default_factory=HostBaseline)
+    peer_groups: Dict[str, int] = field(default_factory=dict)      # user -> cluster of similar access
     version: str = RULES_VERSION
 
     def to_json(self) -> str:
@@ -69,6 +71,7 @@ class RuleBaseline:
             "user_max_hosts_window": self.user_max_hosts_window,
             "source_max_gap_seconds": self.source_max_gap_seconds,
             "hosts": self.hosts.to_dict(),
+            "peer_groups": self.peer_groups,
         }, indent=2, sort_keys=True)
 
     @classmethod
@@ -84,6 +87,7 @@ class RuleBaseline:
             user_max_hosts_window=data["user_max_hosts_window"],
             source_max_gap_seconds=data["source_max_gap_seconds"],
             hosts=HostBaseline.from_dict(data["hosts"]),
+            peer_groups=data["peer_groups"],
         )
 
 
@@ -99,6 +103,8 @@ class RuleBaselineFitter:
         self._last_seen: Dict[str, float] = {}
         self._daily_max_gap: Dict[str, Dict[int, float]] = defaultdict(dict)
         self._hosts = HostBaselineFitter(config)
+        self._peer_clusters = config.features.peer_groups
+        self._seed = config.anomaly.random_state
 
     def add(self, event: NormalizedEvent) -> None:
         now = ts(event)
@@ -139,6 +145,7 @@ class RuleBaselineFitter:
             values = sorted(daily.values(), reverse=True)
             self.baseline.source_max_gap_seconds[source] = values[1] if len(values) >= 3 else values[0]
         self.baseline.hosts = self._hosts.result()
+        self.baseline.peer_groups = fit_peer_groups(self.baseline.user_hosts, self._peer_clusters, self._seed)
         return self.baseline
 
 

@@ -128,3 +128,38 @@ B2 groups: 15 alerting, 3 containing attack events (group precision 0.2); incide
   - The new events moved the split cuts, so validation now contains different auth rows.
   - The max-F1 threshold chosen there (0.646, validation F1 only 0.31) lets in 83 false positives.
   - This exposes how fragile a threshold picked on a small validation set is. The auth anomaly features (per-user profiles, sequence statistics, peer groups) are the next step and are aimed at exactly this.
+
+## Milestone 6 step 2 — behavioural-baseline features for the Isolation Forest (synthetic)
+
+There are five new event features (`m6-features-2.0.0`, 21 in total):
+
+| Feature | What it captures |
+|---|---|
+| `user_dst_rarity` | How rare this destination is in the user's own history |
+| `user_seq_surprisal` | Surprisal of the user's hop from their previous destination to this one (smoothed Markov model; counts in a fixed-memory count-min sketch) |
+| `user_consecutive_failures` | Failures since the user's last success; low-and-slow guessing spans many windows |
+| `peer_dst_share` | Share of the user's peer group that used this destination before |
+| `dst_popularity` | How many distinct users used this destination before |
+
+Peer groups come from k-means on TF-IDF-weighted user × host access vectors, fitted on training only. They are stored in the rule baseline.
+
+Same command and split as step 1. Threshold 0.6645 (validation F1 **0.558**, was 0.310).
+
+| Baseline | All sources P / R / F1 / PR-AUC | Auth only P / R / F1 / PR-AUC |
+|---|---|---|
+| B0 rules | 0.763 / 0.523 / 0.620 / 0.449 | 0.556 / 0.513 / 0.533 / 0.473 |
+| B1 rules + IF | 0.703 / 0.577 / **0.634** / 0.516 | 0.510 / 0.667 / **0.578** / 0.632 |
+| B2 correlation | 0.818 / 0.486 / 0.610 / 0.542 | 0.722 / 0.667 / **0.693** / 0.669 |
+
+| Incident (test) | B0 | B1 | B2 |
+|---|---|---|---|
+| INC-004 brute force → lateral | 25/45 | 25/45 | 25/45 |
+| INC-005 low-and-slow | 14/30 | 14/30 | 4/30 |
+| INC-006 password spray | 19/36 | 25/36 | 25/36 |
+
+B2 groups: 8 alerting, 3 containing attack events (group precision 0.375, was 0.2). Incident recall 3/3.
+
+**Reading:**
+- On auth, the behavioural features roughly halve the Isolation Forest's false positives: B1 auth alerts fall from 107 to 51, and F1 rises from 0.356 to 0.578.
+- The validation threshold is now chosen from a much better-separated validation set.
+- B2 still catches INC-005, but only 4 of its 30 events. Its evidence is spread over hosts and sources in a way the conventional time-window correlator does not join. That is the job of the cross-source correlation and risk engine (Milestone 7).
