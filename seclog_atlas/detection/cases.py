@@ -157,6 +157,19 @@ def build_cases(signals: Sequence[DetectionSignal], config: DetectionConfig,
                              if (now - cases[cid].last).total_seconds() <= c.link_gap_seconds},
                             key=lambda cid: (cases[cid].last, -cid), reverse=True)
         target: Optional[int] = None
+        if not c.anomaly_links and signal.detector_type == DetectorType.ANOMALY_MODEL:
+            # model detections corroborate an open case but never link or merge cases
+            for cid in candidates:
+                if (now - min(cases[cid].start, signal.window.start)).total_seconds() <= c.max_span_seconds:
+                    target = cid
+                    break
+            if target is None:                        # a case of its own, never indexed, so never joined
+                target, next_id = next_id, next_id + 1
+                cases[target] = _Case()
+                cases[target].add(signal, keys)
+            else:
+                cases[target].add(signal, set())
+            continue
         if candidates:
             start = min([signal.window.start] + [cases[cid].start for cid in candidates])
             if (now - start).total_seconds() <= c.max_span_seconds:

@@ -65,6 +65,20 @@ def test_lanl_linking_options(cfg):
     assert linking_keys(wide, c, EntityContext()) == set()                             # 3 keys > cap 2
 
 
+def test_anomaly_detections_never_link_cases(cfg):
+    c = cfg.model_copy(update={"cases": cfg.cases.model_copy(update={"anomaly_links": False})})
+    a = sig("R003", [ev(0, user="U1@D", src="C1", dst="C2")])
+    b = sig("R003", [ev(60, user="U2@D", src="C7", dst="C8")])
+    model = sig("iforest", [ev(120, user="U1@D", src="C7", dst="C9")], score=0.9, threshold=0.6)
+    assert len(build_cases([a, b, model], cfg)) == 1                 # linking model detection merges a and b
+    cases = build_cases([a, b, model], c)
+    assert len(cases) == 2                                           # it joins the most recent case only
+    assert sorted(len(x.signal_ids) for x in cases) == [1, 2]
+    lone = sig("iforest", [ev(0, user="U9@D", src="C90", dst="C91")], score=0.9, threshold=0.6)
+    late = sig("R003", [ev(60, user="U9@D", src="C90", dst="C92")])
+    assert len(build_cases([lone, late], c)) == 2                    # its own case is never joined
+
+
 def test_hub_context_from_baseline(cfg):
     from seclog_atlas.detection import fit_rule_baseline
     from seclog_atlas.detection.config import load_config

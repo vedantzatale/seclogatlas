@@ -8,3 +8,11 @@ cases:
   user_only_link_detectors: [R003]   # a new destination host links on the user, not on shared servers
   max_link_keys: 4                   # wide detections (R004/R005 bursts) do not bridge cases
   alert_min_risk: 48.0               # about 16 alerts/day on validation; top attack case ranks 5th
+  # Added after the first full run (BUILD_LOG M11): Isolation Forest detections linked the network into
+  # one 317,779-signal case. Structural decisions, not values fitted to test results:
+  anomaly_links: false               # model detections corroborate open cases but never link them
+# LANL validation has 61 labelled auth events; max-F1 there was 0.0002, so labels cannot set the auth
+# threshold. Use the same top-0.1 % rule as the unlabelled sources.
+threshold:
+  policy: quantile
+  quantile: 0.999

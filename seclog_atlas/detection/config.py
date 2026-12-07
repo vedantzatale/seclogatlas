@@ -206,6 +206,7 @@ class CasesConfig(_Strict):
     extra_hub_hosts: List[str] = Field(default_factory=list)
     link_computer_accounts: bool = True               # False: NAME$@DOMAIN users never link cases
     user_only_link_detectors: List[str] = Field(default_factory=list)  # these link on the user only
+    anomaly_links: bool = True                        # False: model detections join open cases but never link them
     max_link_keys: int = Field(0, ge=0)               # a detection naming more linkable entities links none; 0 = no cap
     critical_asset_min_users: int = Field(..., ge=1)  # host used by this many users in training: critical
     type_bonus: float = Field(..., ge=0)              # risk diversity per extra anomaly type
