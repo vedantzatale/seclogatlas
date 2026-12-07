@@ -470,3 +470,13 @@ Method:
 Then the full LANL run started overnight with this frozen configuration (`run_baselines.py`, log `E:\seclog\work\lanl-d11-13\run.log`).
 
 Tests: `test_lanl_linking_options`; the full suite has 299 passed and 2 skipped.
+
+## Milestone 11: full LANL run with the frozen configuration (2026-12-07)
+
+- The run took 5.2 h (18,899 s): 99,396,481 events, 6,590 events/s detection, peak memory 11.8 GB.
+- Test period: 21.4 M events, 75 red-team events.
+- Red-team events caught: B0 18, B1/B2/B3 33.
+- False-positive rate: B0 0.9 %, B1 2.3 %, B3 1.8 %.
+- B3: 25 alerting cases (33.45 per day).
+
+**Found:** the rank-1 B3 case is one merged case of 317,779 detections, and it is the only alerting case containing red-team events. Case linking had been calibrated on validation *rule* detections only. The Isolation Forest adds about 334,000 test detections, which link the network together. The run saved only test-period signals, so recalibrating requires validation signals that include the Isolation Forest ones, and a re-run. This is not tuned on test. See `docs/STATUS.md`.
