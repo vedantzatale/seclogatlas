@@ -128,8 +128,16 @@ class _Case:
 
 
 def linking_keys(signal: DetectionSignal, config: DetectionConfig, context: EntityContext) -> Set[str]:
-    types = set(config.cases.entity_types)
-    return {e for e in signal.entity_ids if e.split(":", 1)[0] in types and e not in context.hubs}
+    c = config.cases
+    types = set(c.entity_types)
+    if signal.detector_id in c.user_only_link_detectors:
+        types &= {"user"}
+    keys = {e for e in signal.entity_ids if e.split(":", 1)[0] in types and e not in context.hubs}
+    if not c.link_computer_accounts:                    # machine accounts (NAME$@DOMAIN) touch everything
+        keys = {e for e in keys if not (e.startswith("user:") and ("$@" in e or e.endswith("$")))}
+    if c.max_link_keys and len(keys) > c.max_link_keys:  # wide detections would bridge unrelated cases
+        return set()
+    return keys
 
 
 def build_cases(signals: Sequence[DetectionSignal], config: DetectionConfig,

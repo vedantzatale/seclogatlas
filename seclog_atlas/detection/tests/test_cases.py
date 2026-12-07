@@ -52,6 +52,19 @@ def test_hubs_do_not_link(cfg):
     assert len(build_cases([a, b], cfg, EntityContext(hubs={"host:DC"}))) == 2
 
 
+def test_lanl_linking_options(cfg):
+    from seclog_atlas.detection.cases import linking_keys
+    c = cfg.model_copy(update={"cases": cfg.cases.model_copy(update={
+        "link_computer_accounts": False, "user_only_link_detectors": ["R003"], "max_link_keys": 2})})
+    a = sig("R003", [ev(0, user="U1@D", src="C1", dst="DC")])
+    b = sig("R003", [ev(60, user="U2@D", src="C7", dst="DC")])
+    assert len(build_cases([a, b], cfg)) == 1 and len(build_cases([a, b], c)) == 2   # R003 links on user only
+    machine = sig("R001", [ev(0, user="C5$@D", src="C5", dst="C6", ok=False)])
+    assert linking_keys(machine, c, EntityContext()) == {"host:C5", "host:C6"}
+    wide = sig("R001", [ev(0, user="U1@D", src="C1", dst="C2", ok=False)])
+    assert linking_keys(wide, c, EntityContext()) == set()                             # 3 keys > cap 2
+
+
 def test_hub_context_from_baseline(cfg):
     from seclog_atlas.detection import fit_rule_baseline
     from seclog_atlas.detection.config import load_config
