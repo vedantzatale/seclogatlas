@@ -145,9 +145,11 @@ def funnel_rows(summary: Optional[dict], n_signals: int, cases: List[AlertCase])
     rows = []
     if summary and summary.get("population_rows"):
         rows.append({"step": "1. Events in the test period", "count": int(summary["population_rows"])})
-    rows += [{"step": "2. Detections (rules + models)", "count": n_signals},
-             {"step": "3. Cases after correlation", "count": len(cases)},
-             {"step": "4. Alerts for the analyst", "count": sum(c.alert for c in cases)}]
+    bundle = (summary or {}).get("bundle")                 # an exported subset: report the full run's totals
+    rows += [{"step": "2. Detections (rules + models)", "count": bundle["total_signals"] if bundle else n_signals},
+             {"step": "3. Cases after correlation", "count": bundle["total_cases"] if bundle else len(cases)},
+             {"step": "4. Alerts for the analyst",
+              "count": bundle["total_alerting_cases"] if bundle else sum(c.alert for c in cases)}]
     return rows
 
 

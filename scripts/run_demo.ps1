@@ -3,12 +3,23 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\run_demo.ps1 -Rebuild   # rebuild from the raw logs
 # For LANL, point the dashboard at its store and run directory instead:
 #   .venv\Scripts\streamlit run dashboard\app.py -- --store <store> --run <run>
-param([string]$Work = "E:\seclog\work\demo", [switch]$Rebuild)
+#   powershell -ExecutionPolicy Bypass -File scripts\run_demo.ps1 -Lanl      # real LANL cases on port 8502
+param([string]$Work = "E:\seclog\work\demo", [switch]$Rebuild, [switch]$Lanl,
+      [string]$LanlStore = "E:\seclog\work\lanl-d11-13\store", [string]$LanlBundle = "E:\seclog\work\lanl-d11-13\bundle")
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $py = Join-Path $root ".venv\Scripts\python.exe"
 Set-Location $root
+
+if ($Lanl) {
+    if (-not (Test-Path "$LanlBundle\groups_B3.jsonl")) { throw "No LANL bundle at $LanlBundle; run scripts\export_cases.py first" }
+    Write-Host "LANL dashboard: http://localhost:8502  (Ctrl+C to stop)"
+    Start-Job { Start-Sleep 4; Start-Process "http://localhost:8502" } | Out-Null
+    & $py -m streamlit run dashboard\app.py --server.headless true --server.address localhost --server.port 8502 `
+        --browser.gatherUsageStats false -- --store $LanlStore --run $LanlBundle
+    exit
+}
 
 if ($Rebuild -or -not (Test-Path "$Work\run\groups_B3.jsonl")) {
     if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }

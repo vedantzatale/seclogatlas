@@ -198,6 +198,11 @@ alerting = [c for c in cases if c.alert]
 if page == "Overview":
     st.title("Overview")
     st.caption(f"Dataset {summary.get('dataset_id', '?')}; labels {summary.get('label_completeness', '?')}")
+    if summary.get("bundle"):
+        b = summary["bundle"]
+        st.info(f"Showing an exported subset: {b['cases_kept']} cases and {b['signals_kept']:,} detections out of "
+                f"{b['total_cases']:,} cases and {b['total_signals']:,} detections in the full run. Cases with more "
+                f"than {b['max_signals_per_case']:,} detections are left out. The funnel uses the full-run totals.")
     queue = summary.get("group_metrics", {}).get("B3", {})
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Alerting cases", len(alerting))
