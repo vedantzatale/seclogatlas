@@ -19,5 +19,5 @@ if ($Rebuild -or -not (Test-Path "$Work\run\groups_B3.jsonl")) {
 }
 Write-Host "Dashboard: http://localhost:8501  (Ctrl+C to stop)"
 Start-Job { Start-Sleep 4; Start-Process "http://localhost:8501" } | Out-Null
-& $py -m streamlit run dashboard\app.py --server.headless true --browser.gatherUsageStats false `
+& $py -m streamlit run dashboard\app.py --server.headless true --server.address localhost --browser.gatherUsageStats false `
     -- --store "$Work\store" --run "$Work\run" --data-root "$root\data\demo"
