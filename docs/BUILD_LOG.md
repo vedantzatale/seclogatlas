@@ -442,3 +442,31 @@ Brief items covered: **classification, class imbalance, fully labelled dataset**
   - a new end-to-end CLI test on a small CSV.
 
 Tests: 5 classifier tests on a small CSV with the real file's quirks: a leading-space header, the duplicated column, `Infinity`, an empty value, duplicates, a label conflict, and the non-UTF-8 dash in web-attack labels.
+
+## Milestone 7 (step 2): LANL case-linking calibration, on validation only (2026-12-07)
+
+Method:
+- `rule_report.py --signals-out` saved the 24,543 security detections from LANL validation (0.68 days) with the training-derived hubs and critical hosts.
+- `calibrate_cases.py` re-scores them offline. The test days were not used.
+
+**Problem.** With the synthetic settings, chains of R003 (new destination host, 26,000 per day) and wide R004/R005 detections joined 13,059 signals and most hosts into **one case**. It ranked first and contained the attack, which is meaningless. A shorter link gap (1 h or 15 min) or linking on hosts only did not break it up.
+
+**Fix:** three new `CasesConfig` options. Their defaults leave the synthetic runs unchanged.
+- `link_computer_accounts: false`: accounts named `NAME$@DOMAIN` do not link cases.
+- `user_only_link_detectors: [R003]`: a new destination host links on the user, not on shared servers.
+- `max_link_keys: 4`: a detection naming more than 4 linkable entities links none.
+
+| Setting (validation) | Largest case (signals) | Rank of best attack case | Alerts/day at risk ≥ 48 |
+|---|---|---|---|
+| synthetic settings | 13,059 | 1 (the blob) | 3.0 |
+| + computer accounts off | 12,304 | 1 (the blob) | 3.0 |
+| + R003 links on user | 5,411 | 1 (the blob) | 5.9 |
+| **+ cap 4 keys, link gap 1 h (chosen)** | **1,925** | **5** (risk 60: R003+R005+R009+R010) | **16.2** |
+
+`configs/detection_lanl.yaml` now sets the link gap to 1 h and `alert_min_risk` to 48. With these settings the queue holds about 16 alerts per day and includes the main attack case. Attack activity is spread over 13 cases, and the rest rank lower: LANL's red-team events are isolated authentications, not chains.
+
+**Remaining limitation:** the biggest case still has 1,925 signals.
+
+Then the full LANL run started overnight with this frozen configuration (`run_baselines.py`, log `E:\seclog\work\lanl-d11-13\run.log`).
+
+Tests: `test_lanl_linking_options`; the full suite has 299 passed and 2 skipped.
