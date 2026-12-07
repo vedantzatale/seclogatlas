@@ -423,3 +423,22 @@ Verified:
 **Not verified on this laptop:**
 - Docker and PostgreSQL are not installed, and `pgserver` has no build for Python 3.13 on Windows. So the image build and the PostgreSQL path have not been run.
 - A parity test (`SECLOG_TEST_PG_DSN=...`) copies the dataset into PostgreSQL and asserts the case timeline is *identical* to the SQLite one. It runs automatically wherever a server is available and is skipped otherwise.
+
+## Milestone 9 (part 2) — Supervised classification on CIC-IDS2017 (2026-12-07)
+
+Brief items covered: **classification, class imbalance, fully labelled dataset**.
+
+| File | Content |
+|---|---|
+| `seclog_atlas/classification/cic.py` | Load and clean, counting every dropped row (strip names, drop the duplicated column, drop missing/infinite rows, de-duplicate *before* the split). Group the 15 labels into 9 families. Stratified 60/20/20 split. Two imbalance variants, the choice made on validation, plus an ablation on test. |
+| `scripts/train_classifier.py` | Writes `metrics.json`, `report.md` and `model.joblib` (in `outputs/cic/`, not in Git) |
+
+- Data: the user downloaded `MachineLearningCSV.zip` from UNB into `data/cic-ids2017/` (git-ignored).
+- **Result:** macro-F1 **0.885** with balanced class weights vs 0.728 without. Attack vs benign: recall 0.9996, FPR 0.0018, PR-AUC 0.999. Details are in `evaluation.md`.
+- **Bug:** the first full run trained both models, then crashed writing `metrics.json` (numpy int64 is not JSON). Fixes:
+  - the counts are converted to Python ints;
+  - the JSON writer accepts numpy scalars;
+  - the model is saved first;
+  - a new end-to-end CLI test on a small CSV.
+
+Tests: 5 classifier tests on a small CSV with the real file's quirks: a leading-space header, the duplicated column, `Infinity`, an empty value, duplicates, a label conflict, and the non-UTF-8 dash in web-attack labels.

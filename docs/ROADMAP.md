@@ -21,7 +21,7 @@
 | Investigation dashboard / alert dashboard (MVP) | M10 | ❌ |
 | AI: Isolation Forest, anomaly scoring | M3, M6 | ✅ one model per source |
 | AI: clustering, sequence statistics | M6 | ✅ peer-group k-means; per-user destination Markov surprisal |
-| AI: classification | M9 | ❌ (needs a fully labelled CIC-style dataset) |
+| AI: classification | M9 | ✅ CIC-IDS2017, 9 families, macro-F1 0.885 (balanced weights vs 0.728 unweighted) |
 | Architecture: parser → (queue) → OpenSearch/PostgreSQL → features → models → risk engine → dashboard | M9 | ✅ FastAPI + PostgreSQL backend + Docker Compose (PostgreSQL/Docker untested here: not installed) |
 | Stack: Python, PostgreSQL/OpenSearch, Pandas, scikit-learn, FastAPI, React/Streamlit, Docker | M9, M10 | ⚠️ |
 | Data: public defensive datasets (CIC-style intrusion data, synthetic auth logs, system logs) | M5, M9 | ⚠️ LANL + synthetic; CIC-style pending |
@@ -42,7 +42,7 @@
 | 6 | **Behavioural baselines and the five anomaly types**: persisted user *and* device profiles; anomaly types across sources (failed-login, unusual access, unusual process on a host, unusual network/DNS behaviour, volume bursts); sequence statistics; peer-group clustering | baselines, 5 anomaly types, clustering, sequence statistics | synthetic done; LANL run pending |
 | 7 | **Cross-source correlation + risk engine**: entity correlation across sources; risk score per alert and entity (severity, anomaly strength, asset/user context, correlation); ranked alert queue | correlation, alert prioritisation | |
 | 8 | **Timeline reconstruction**: per-alert and per-entity chronological timeline across sources with provenance back to raw lines | timeline | |
-| 9 | **Architecture and classification**: storage interface with PostgreSQL backend (SQLite for the laptop), FastAPI service, Docker Compose; supervised classifier with class-imbalance handling on a fully labelled CIC-style dataset | architecture, stack, classification, data | |
+| 9 | **Architecture and classification**: storage interface with PostgreSQL backend (SQLite for the laptop), FastAPI service, Docker Compose; supervised classifier with class-imbalance handling on a fully labelled CIC-style dataset | architecture, stack, classification, data | ✅ (PostgreSQL/Docker written, not run here) |
 | 10 | **Investigation and alert dashboard** (React or Streamlit): alert queue, entity pages, timelines, evidence drill-down to raw lines | dashboard, application | ✅ Streamlit (`scripts/run_demo.ps1`) |
 | 11 | **Final accuracy run and hand-in**: frozen configuration, full LANL evaluation, ablations, performance (events/s, memory), demo script, report | detection quality, testing, documentation | |
 

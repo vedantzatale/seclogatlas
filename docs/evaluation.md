@@ -253,3 +253,56 @@ How a case is scored: **risk = evidence × diversity × context**.
   - The gap was set before this run. I am not changing it after seeing test data.
   - Whether to shorten it will be decided on validation (LANL).
 - B3's PR-AUC (0.773) is below B2's. Every event in a high-risk case gets the same high score, including the few benign events merged into it. Ranking *cases* is the job B3 does well (first attack at rank 1). Ranking single events is not.
+
+## Milestone 9 — Supervised classification on CIC-IDS2017 (real, fully labelled)
+
+**Dataset:** CIC-IDS2017 "MachineLearningCVE" (Canadian Institute for Cybersecurity, UNB). It has 8 capture sessions and 78 flow features per row.
+
+**Cleaning:**
+
+| Step | Rows |
+|---|---|
+| Rows read | 2,830,743 |
+| Dropped: missing or infinite values | 2,867 |
+| Dropped: **exact duplicates (12 %)**, removed *before* splitting so no flow appears in both train and test | 329,896 |
+| **Used** | **2,497,980** |
+| Identical features but different labels (kept, so no label is chosen by guessing) | 1,436 |
+
+- Features: 69 used (9 were constant in training).
+- Labels: the 15 raw labels are grouped into 9 families.
+
+**Protocol:**
+- Stratified 60/20/20 split (seed 42).
+- Model: histogram gradient boosting.
+- Imbalance handling: balanced class weights vs none, chosen on **validation** macro-F1. Validation scores: 0.908 vs 0.725.
+
+| Test (499,596 flows) | Unweighted (ablation) | **Balanced weights (chosen)** |
+|---|---|---|
+| Macro-F1 | 0.728 | **0.885** |
+| Recall: bot / infiltration / Heartbleed | 0.73 / 0.00 / 0.00 | **0.97 / 0.43 / 1.00** |
+
+**Attack vs benign (chosen model):**
+
+| Precision | Recall | FPR | PR-AUC | False alarms | Missed attacks |
+|---|---|---|---|---|---|
+| 0.991 | **0.9996** | **0.0018** | **0.999** | 732 | 35 |
+
+**Per family (test):**
+
+| Family | Precision | Recall | F1 | Test flows |
+|---|---|---|---|---|
+| DoS | 0.992 | 1.000 | 0.996 | 38,746 |
+| DDoS | 1.000 | 1.000 | 1.000 | 25,603 |
+| Port scan | 0.989 | 1.000 | 0.994 | 18,139 |
+| Brute force | 0.998 | 1.000 | 0.999 | 1,830 |
+| Web attack | 0.979 | 0.984 | 0.981 | 428 |
+| Bot | 0.652 | 0.969 | 0.779 | 390 |
+| Infiltration | 0.75 | 0.43 | 0.55 | 7 |
+| Heartbleed | 0.5 | 1.0 | 0.67 | 2 |
+
+How to read these numbers:
+- **Class weighting is what makes the rare families detectable.** Without it, infiltration and Heartbleed are never predicted.
+- **The cost of weighting is precision on Bot (0.65).** 202 benign flows are labelled Bot. Balanced weights trade false alarms for recall on rare classes.
+- **Infiltration (36 flows in the whole dataset) and Heartbleed (11) are too rare** for reliable per-class figures. With 7 and 2 test flows, a single flow moves recall by 14–50 points.
+- **The split is stratified and random,** so every attack family appears in training. This measures *recognition of known attack families*. The unsupervised detectors on LANL answer the other question: *novel* behaviour without labels.
+- **Resources:** load 63 s; training 48 s (unweighted) and 148 s (weighted); peak memory 6.9 GB for 2.5 M rows.
