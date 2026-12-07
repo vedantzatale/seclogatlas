@@ -22,7 +22,7 @@
 | AI: Isolation Forest, anomaly scoring | M3, M6 | ✅ one model per source |
 | AI: clustering, sequence statistics | M6 | ✅ peer-group k-means; per-user destination Markov surprisal |
 | AI: classification | M9 | ❌ (needs a fully labelled CIC-style dataset) |
-| Architecture: parser → (queue) → OpenSearch/PostgreSQL → features → models → risk engine → dashboard | M9 | ⚠️ SQLite only |
+| Architecture: parser → (queue) → OpenSearch/PostgreSQL → features → models → risk engine → dashboard | M9 | ✅ FastAPI + PostgreSQL backend + Docker Compose (PostgreSQL/Docker untested here: not installed) |
 | Stack: Python, PostgreSQL/OpenSearch, Pandas, scikit-learn, FastAPI, React/Streamlit, Docker | M9, M10 | ⚠️ |
 | Data: public defensive datasets (CIC-style intrusion data, synthetic auth logs, system logs) | M5, M9 | ⚠️ LANL + synthetic; CIC-style pending |
 | Challenges: class imbalance, high volume, false positives, entity correlation, time-window design | all | addressed and measured per milestone |

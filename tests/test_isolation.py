@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "seclog_atlas"
-ONLINE = ["contracts", "ingestion", "detection", "timeline"]
+ONLINE = ["contracts", "ingestion", "detection", "timeline", "api", "dashboard"]
 FORBIDDEN = ("seclog_atlas.evaluation", "seclog_atlas.storage.label_store", "LabelStore")
 
 

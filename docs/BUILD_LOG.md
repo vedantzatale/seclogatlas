@@ -400,3 +400,26 @@ Brief items covered: **dashboard, application**. I kept it deliberately lean: St
   - The verify button confirms all 1,086 raw lines.
 - The store is opened read-only, so the dashboard can browse LANL while a long job is running.
 - Dependency added: `streamlit==1.68.0`.
+
+## Milestone 9 (part 1) — API, PostgreSQL backend, Docker (2026-12-07)
+
+Brief items covered: **architecture, stack**.
+
+The pipeline is: parser → store (SQLite on the laptop, PostgreSQL to share) → features → models → risk engine → API and dashboard.
+
+| File | Content |
+|---|---|
+| `seclog_atlas/api/app.py` | FastAPI, read-only: `/health`, `/summary`, `/cases` (the queue), `/cases/{id}`, `/cases/{id}/timeline`, `/entities/{key}/timeline` (window capped at 72 h), `/events/{id}` with its raw references. OpenAPI docs at `/docs`. Configured by `SECLOG_RUN` plus `SECLOG_STORE` or `SECLOG_PG_DSN`. |
+| `seclog_atlas/storage/postgres_store.py` | Same read interface and same tables, columns and indexes as the SQLite store. `copy_from_sqlite` bulk-loads a finished dataset with COPY. |
+| `scripts/load_postgres.py` | CLI for the copy |
+| `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `requirements-service.txt` | One image for the scripts, API and dashboard. Compose runs: `prepare` (builds the demo store and run if missing), `api` on :8000, `dashboard` on :8501. Profile `postgres` adds `db`, `load` and `api-pg` on :8001. All ports bind to localhost. |
+
+Verified:
+- 16 API tests on a real ingested mini-dataset (plain and gzip), covering correct answers and explicit 404 and 422 errors.
+- Live `uvicorn` on the demo run: `/health`, the queue, the top case timeline (67 evidence, 1,000 context entries) in **1.4 s**, and `/docs`.
+- The Compose file parses, and its services, profiles and ports are as intended.
+- The label-isolation test now covers `api` and `dashboard`.
+
+**Not verified on this laptop:**
+- Docker and PostgreSQL are not installed, and `pgserver` has no build for Python 3.13 on Windows. So the image build and the PostgreSQL path have not been run.
+- A parity test (`SECLOG_TEST_PG_DSN=...`) copies the dataset into PostgreSQL and asserts the case timeline is *identical* to the SQLite one. It runs automatically wherever a server is available and is skipped otherwise.
