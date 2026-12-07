@@ -43,7 +43,7 @@
 | 7 | **Cross-source correlation + risk engine**: entity correlation across sources; risk score per alert and entity (severity, anomaly strength, asset/user context, correlation); ranked alert queue | correlation, alert prioritisation | |
 | 8 | **Timeline reconstruction**: per-alert and per-entity chronological timeline across sources with provenance back to raw lines | timeline | |
 | 9 | **Architecture and classification**: storage interface with PostgreSQL backend (SQLite for the laptop), FastAPI service, Docker Compose; supervised classifier with class-imbalance handling on a fully labelled CIC-style dataset | architecture, stack, classification, data | |
-| 10 | **Investigation and alert dashboard** (React or Streamlit): alert queue, entity pages, timelines, evidence drill-down to raw lines | dashboard, application | |
+| 10 | **Investigation and alert dashboard** (React or Streamlit): alert queue, entity pages, timelines, evidence drill-down to raw lines | dashboard, application | ✅ Streamlit (`scripts/run_demo.ps1`) |
 | 11 | **Final accuracy run and hand-in**: frozen configuration, full LANL evaluation, ablations, performance (events/s, memory), demo script, report | detection quality, testing, documentation | |
 
 From Milestone 5 on, every milestone runs on both the synthetic demo and the LANL window.

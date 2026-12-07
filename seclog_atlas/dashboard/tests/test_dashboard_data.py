@@ -1,0 +1,36 @@
+"""Dashboard data layer: run outputs load back and turn into the tables the UI shows."""
+
+import json
+
+from seclog_atlas.dashboard.data import load_cases, load_signals, load_summary, metric_rows, queue_rows
+from seclog_atlas.detection import load_config
+from seclog_atlas.detection.cases import build_cases
+from seclog_atlas.detection.signals import build_signal
+from seclog_atlas.contracts import DetectorType, Severity
+from seclog_atlas.detection.tests.conftest import ev, proc
+
+
+def test_run_outputs_round_trip_into_queue_rows(tmp_path):
+    cfg = load_config()
+
+    def sig(detector, events):
+        return build_signal(detector_type=DetectorType.RULE, detector_id=detector, detector_version="t",
+                            config_hash=cfg.config_hash, title="t", events=events, severity=Severity.HIGH,
+                            reason="t", matched_features={})
+
+    signals = [sig("R002", [ev(0, src="C900", dst="C5", ok=False)]), sig("R009", [proc(60, "C5", "P9")]),
+               sig("R003", [ev(10, user="U7@D", src="C70", dst="C71")])]
+    cases = build_cases(signals, cfg)
+    (tmp_path / "groups_B3.jsonl").write_text("".join(c.model_dump_json() + "\n" for c in cases))
+    (tmp_path / "signals.jsonl").write_text("".join(s.model_dump_json() + "\n" for s in signals))
+    (tmp_path / "summary.json").write_text(json.dumps({"metrics": {"B3": {"f1": 0.8, "alerts": 3}},
+                                                       "baselines": {"B3": "full"}}))
+    loaded = load_cases(tmp_path)
+    assert loaded == sorted(cases, key=lambda c: c.priority_rank)
+    assert set(load_signals(tmp_path)) == {s.signal_id for s in signals}
+    every = queue_rows(loaded, alerts_only=False)
+    assert [r["rank"] for r in every] == [1, 2] and every[0]["alert"]
+    assert len(queue_rows(loaded)) == sum(c.alert for c in loaded)
+    assert metric_rows(load_summary(tmp_path)) == [{"baseline": "B3", "description": "full", "precision": None,
+                                                    "recall": None, "f1": 0.8, "pr_auc": None, "fpr": None,
+                                                    "alerts": 3}]

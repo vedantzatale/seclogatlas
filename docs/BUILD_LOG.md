@@ -384,3 +384,19 @@ Results:
 - LANL (99.4 M events, read while another job was running): a 1-hour entity timeline with 5,000 entries for a busy server, a user or ANONYMOUS LOGON takes **2.7–3.6 s**.
 
 Tests: 274 passing (20 new timeline tests, run on plain and gzip sources, including tamper detection and reading while a writer holds the lock). The isolation test now also covers `timeline`.
+
+## Milestone 10 — Investigation dashboard (2026-12-07; done before M9 for the demonstration)
+
+Brief items covered: **dashboard, application**. I kept it deliberately lean: Streamlit, one file, read-only on the store.
+
+| File | Content |
+|---|---|
+| `dashboard/app.py` | Four pages: **Overview** (evaluation metrics B0–B3, alerts per day, test events by source), **Alert queue** (cases ranked by risk), **Case investigation** (risk factors explained, attack phases, highlighted cross-source timeline, adjustable context, *verify every line against the raw logs* button), **Entity timeline** (one user or host over a window) |
+| `seclog_atlas/dashboard/data.py` | Loads run outputs and builds tables (no UI code, so it is tested) |
+| `scripts/run_demo.ps1` | One command: ingest the demo, run detection and evaluation, open the dashboard |
+
+- Checked headless with Streamlit `AppTest` on the demo run: all four pages render with no exceptions.
+  - The top case timeline (67 evidence and 1,000 context entries) takes 1.5 s.
+  - The verify button confirms all 1,086 raw lines.
+- The store is opened read-only, so the dashboard can browse LANL while a long job is running.
+- Dependency added: `streamlit==1.68.0`.
