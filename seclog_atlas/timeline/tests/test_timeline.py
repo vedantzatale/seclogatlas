@@ -191,3 +191,12 @@ def test_entry_contract_requires_citations_for_evidence():
         TimelineEntry(role=TimelineRole.EVIDENCE, **common)
     with pytest.raises(ValidationError):
         TimelineEntry(role=TimelineRole.CONTEXT, signal_ids=("s",), **common)
+
+
+def test_attack_graph_draws_evidence_between_hosts(world):
+    from seclog_atlas.dashboard.data import attack_graph_dot
+    dot = attack_graph_dot(build_case_timeline(world["case"], world["signals"], world["store"], dataset_id="tl"))
+    assert dot.startswith("digraph G {") and dot.rstrip().endswith("}")
+    assert '"host:C5"' in dot and "->" in dot and "credential access" in dot
+    assert "programs run" in dot and "DNS lookups" in dot          # process and DNS evidence become notes
+    assert dot.count("{") == dot.count("}")

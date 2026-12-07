@@ -34,3 +34,19 @@ def test_run_outputs_round_trip_into_queue_rows(tmp_path):
     assert metric_rows(load_summary(tmp_path)) == [{"baseline": "B3", "description": "full", "precision": None,
                                                     "recall": None, "f1": 0.8, "pr_auc": None, "fpr": None,
                                                     "alerts": 3}]
+
+
+def test_overview_chart_rows(tmp_path):
+    from seclog_atlas.dashboard.data import activity_rows, funnel_rows, risk_rows
+    cfg = load_config()
+    signals = [build_signal(detector_type=DetectorType.RULE, detector_id=d, detector_version="t",
+                            config_hash=cfg.config_hash, title="t", events=e, severity=Severity.HIGH, reason="t",
+                            matched_features={}) for d, e in (("R002", [ev(0, src="C9", dst="C5", ok=False)]),
+                                                              ("R009", [proc(7200, "C5", "P9")]))]
+    cases = build_cases(signals, cfg)
+    funnel = funnel_rows({"population_rows": 1000}, len(signals), cases)
+    assert [r["count"] for r in funnel] == [1000, 2, len(cases), sum(c.alert for c in cases)]
+    assert funnel_rows(None, 2, cases)[0]["step"].startswith("2.")
+    rows = activity_rows({s.signal_id: s for s in signals})
+    assert sum(r["detections"] for r in rows) == 2 and len(rows) == 2 and {r["kind"] for r in rows} == {"rule"}
+    assert [r["rank"] for r in risk_rows(cases)] == [c.priority_rank for c in cases]

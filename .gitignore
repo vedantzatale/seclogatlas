@@ -16,3 +16,5 @@ experiments/results/
 *.sqlite
 *.db
 data/demo/
+
+.claude/settings.local.json

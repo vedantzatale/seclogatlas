@@ -16,6 +16,7 @@ import sys
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -23,7 +24,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from seclog_atlas.contracts import TimeWindow  # noqa: E402
 from seclog_atlas.dashboard.data import (  # noqa: E402
+    STAGE_COLOURS,
+    activity_rows,
+    attack_graph_dot,
+    funnel_rows,
     load_cases,
+    risk_rows,
     load_signals,
     load_summary,
     metric_rows,
@@ -88,6 +94,51 @@ def _highlight(df: pd.DataFrame):
                                        else "" for _ in row], axis=1)
 
 
+def _colour_name(hex_colour: str) -> str:
+    return {"#4C78A8": "blue", "#F58518": "orange", "#E45756": "red", "#B279A2": "violet",
+            "#9D2B2B": "red", "#54A24B": "green"}.get(hex_colour, "gray")
+
+
+@st.cache_data(show_spinner=False)
+def overview_frames(run_dir: str):
+    cases, signals = cases_and_signals(run_dir)
+    return (pd.DataFrame(funnel_rows(load_summary(Path(run_dir)), len(signals), cases)),
+            pd.DataFrame(activity_rows(signals)), pd.DataFrame(risk_rows(cases)))
+
+
+def show_overview_charts(run_dir: str, threshold: float) -> None:
+    funnel, activity, risk = overview_frames(run_dir)
+    st.subheader("From raw events to a short alert queue")
+    st.altair_chart(alt.Chart(funnel).mark_bar(color="#4C78A8").encode(
+        x=alt.X("count:Q", scale=alt.Scale(type="log"), title="count (log scale)"),
+        y=alt.Y("step:N", sort=None, title=None),
+        tooltip=["step", alt.Tooltip("count:Q", format=",")]).properties(height=170)
+        + alt.Chart(funnel).mark_text(align="left", dx=4).encode(
+            x="count:Q", y=alt.Y("step:N", sort=None), text=alt.Text("count:Q", format=",")),
+        width="stretch")
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Detections over time")
+        if not activity.empty:
+            st.altair_chart(alt.Chart(activity).mark_bar().encode(
+                x=alt.X("time:T", title="time (UTC)"), y=alt.Y("detections:Q", stack=True),
+                color=alt.Color("kind:N", scale=alt.Scale(range=["#F58518", "#4C78A8"])),
+                tooltip=["time:T", "kind", "detections"]).properties(height=260), width="stretch")
+    with right:
+        st.subheader("Case risk scores")
+        st.caption(f"Each dot is a case. Cases right of the line ({threshold:g}) become alerts.")
+        if not risk.empty:
+            dots = alt.Chart(risk).mark_circle(opacity=0.6).encode(
+                x=alt.X("risk:Q", scale=alt.Scale(type="log"), title="risk (log scale)"),
+                y=alt.Y("jitter:Q", axis=None), size=alt.Size("detections:Q", legend=None),
+                color=alt.Color("alert:N", scale=alt.Scale(domain=["alert", "no alert"],
+                                                           range=["#E45756", "#9E9E9E"])),
+                tooltip=["rank", "risk", "detections", "anomaly types"]
+            ).transform_calculate(jitter="random()")
+            line = alt.Chart(pd.DataFrame({"risk": [threshold]})).mark_rule(strokeDash=[4, 4]).encode(x="risk:Q")
+            st.altair_chart((dots + line).properties(height=260), width="stretch")
+
+
 def show_timeline(timeline, key: str) -> None:
     c1, c2, c3 = st.columns(3)
     c1.metric("Evidence events", timeline.evidence_count)
@@ -95,6 +146,11 @@ def show_timeline(timeline, key: str) -> None:
     c3.metric("Span", f"{timeline.window.duration_seconds / 3600:.1f} h")
     for note in timeline.notes:
         st.caption(f"Note: {note}")
+    if timeline.evidence_count:
+        st.subheader("Attack graph")
+        st.caption("Computers and what the evidence shows passing between them. Colour = attack stage: "
+                   + "  ".join(f":{_colour_name(c)}[{s.replace('_', ' ')}]" for s, c in STAGE_COLOURS.items()))
+        st.graphviz_chart(attack_graph_dot(timeline), width="stretch")
     if timeline.phases:
         st.subheader("Attack phases (indicative)")
         st.dataframe(pd.DataFrame(phase_rows(timeline)), hide_index=True, width="stretch")
@@ -148,6 +204,8 @@ if page == "Overview":
     c2.metric("Alerts per day", queue.get("alerts_per_day", "n/a"))
     c3.metric("Cases (all)", len(cases))
     c4.metric("Detections", f"{len(signals):,}")
+    risk_threshold = next((f.value for c in cases for f in c.risk_factors if f.name == "alert_threshold"), None)
+    show_overview_charts(run_dir, risk_threshold or float(summary.get("alert_min_risk", 6.0)))
     st.subheader("Detection quality on the test period")
     st.caption("Evaluation only: these numbers use ground-truth labels, which the detectors never see.")
     if summary.get("metrics"):
