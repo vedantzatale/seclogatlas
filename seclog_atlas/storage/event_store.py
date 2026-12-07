@@ -22,7 +22,7 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterable, Iterator, List, Optional, Sequence
+from typing import Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from seclog_atlas.contracts import (
     EventOutcome,
@@ -196,8 +196,19 @@ def _row_ref(row: tuple) -> RawEventReference:
 
 
 class EventStore:
-    def __init__(self, path: Path | str):
+    def __init__(self, path: Path | str, read_only: bool = False):
+        """
+        `read_only` opens an existing store without writing anything, so readers (timelines,
+        the dashboard) work while a long job holds the database open.
+        """
         self.path = Path(path)
+        self.read_only = read_only
+        if read_only:
+            if not self.path.exists():
+                raise FileNotFoundError(self.path)
+            self._conn = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True)
+            self._check_format()
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self.path)
         self._check_format()
@@ -401,6 +412,49 @@ class EventStore:
             sql += " LIMIT ?"
             params.append(limit)
         return [_row_event(r) for r in self._conn.execute(sql, params)]
+
+    def get_events(self, event_ids: Iterable[str]) -> List[NormalizedEvent]:
+        """Fetch events by ID (missing IDs are skipped), in ingestion order."""
+        ids = list(dict.fromkeys(event_ids))
+        rows = []
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            rows += self._conn.execute(f"SELECT {_EVENT_COLUMNS}, source_rank, line_number FROM normalized_event "
+                                       f"WHERE event_id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
+        rows.sort(key=lambda r: (r[4], r[-2], r[-1], r[0]))
+        return [_row_event(r[:-2]) for r in rows]
+
+    # Entity lookups use one indexed (column, time) range scan per column instead of an
+    # OR over columns, which SQLite would answer with a full scan on a 100 M-row table.
+    ENTITY_COLUMNS = {"host": ("host_id", "src_host_id", "dst_host_id"), "user": ("user_id",)}
+
+    def entity_events(self, dataset_id: Optional[str], entity_key: str, window: TimeWindow,
+                      limit: int) -> Tuple[List[NormalizedEvent], bool]:
+        """
+        Events naming the entity ('host:C1' or 'user:U1@D') in the closed window, in
+        ingestion order, at most `limit` (the earliest). Returns (events, truncated).
+        Users are matched on user_id (the indexed acting user).
+        """
+        kind, _, value = entity_key.partition(":")
+        if kind not in self.ENTITY_COLUMNS or not value:
+            raise ValueError(f"unsupported entity key {entity_key!r}")
+        rows: dict = {}
+        truncated = False
+        for column in self.ENTITY_COLUMNS[kind]:
+            sql = (f"SELECT {_EVENT_COLUMNS}, source_rank, line_number FROM normalized_event "
+                   f"WHERE {column} = ? AND event_time_us BETWEEN ? AND ?")
+            params: list = [value, _us(window.start), _us(window.end)]
+            if dataset_id is not None:
+                sql += " AND dataset_id = ?"
+                params.append(dataset_id)
+            sql += f" ORDER BY event_time_us LIMIT {int(limit) + 1}"
+            found = self._conn.execute(sql, params).fetchall()
+            truncated |= len(found) > limit
+            for r in found[:limit]:
+                rows[r[0]] = r
+        ordered = sorted(rows.values(), key=lambda r: (r[4], r[-2], r[-1], r[0]))
+        truncated |= len(ordered) > limit
+        return [_row_event(r[:-2]) for r in ordered[:limit]], truncated
 
     def iter_events(self, dataset_id: str, window: Optional[TimeWindow] = None,
                     before: Optional[datetime] = None) -> Iterator[NormalizedEvent]:

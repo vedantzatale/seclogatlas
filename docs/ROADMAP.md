@@ -17,7 +17,7 @@
 | Five anomaly types (MVP) | M6 | ✅ failed-login, unusual access, volume (R004, R011), unusual process (R009), DNS reconnaissance (R012); plus an anomaly model per source |
 | Event correlation | M4, M7 | ✅ auth time-window correlation; ✅ cross-source cases (M7 step 1) |
 | Alert prioritisation (risk engine) | M7 | ✅ explained risk score + ranked queue (synthetic); LANL validation pending |
-| Timeline reconstruction | M8 | ❌ |
+| Timeline reconstruction | M8 | ✅ case and entity timelines, stages, raw-line verification (demo + LANL timing) |
 | Investigation dashboard / alert dashboard (MVP) | M10 | ❌ |
 | AI: Isolation Forest, anomaly scoring | M3, M6 | ✅ one model per source |
 | AI: clustering, sequence statistics | M6 | ✅ peer-group k-means; per-user destination Markov surprisal |

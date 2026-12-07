@@ -1,4 +1,15 @@
-# Frozen Contracts (schema v1.4.0)
+# Frozen Contracts (schema v1.5.0)
+
+**1.5.0:** added `Timeline`, `TimelineEntry`, `TimelinePhase` and `TimelineRole` (Milestone 8). This change is additive.
+- A `Timeline` is the time-ordered, cross-source story of a case (`case:CASE-…`) or of one entity (`host:C1`, `user:U1@D`).
+- Each entry is a stored event with a one-line summary.
+  - Role `evidence`: the event is cited by at least one detection, and the entry lists those signal IDs and detectors plus an *indicative* attack stage.
+  - Role `context`: same entities, nearby in time, not flagged. Not flagged does not mean benign.
+  - The validator enforces this: evidence must cite signals, context must not.
+- Every entry carries its `RawEventReference`s (file, line, SHA-256 of the line).
+- `phases` gives one span per stage, ordered by first appearance.
+- `truncated` is set when context was capped. Evidence is never dropped.
+- IDs are `TL-` + a hash of subject, window and builder config.
 
 **1.4.0:** added `AlertCase` and `RiskFactor` (Milestone 7). An `AlertCase` holds:
 - the cross-source detections linked through shared users and hosts (possibly via several hops)

@@ -256,6 +256,7 @@ class StreamExperimentResult:
     resources: Dict[str, object] = field(default_factory=dict)
     sources: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=np.int8))
     metrics_by_source: Dict[str, Dict[str, Dict]] = field(default_factory=dict)
+    signals: List[DetectionSignal] = field(default_factory=list)   # security detections fed to B2/B3
 
     def population_ids(self) -> Iterator[str]:
         with self.population_path.open(encoding="utf-8") as handle:
@@ -501,7 +502,7 @@ def run_streaming_experiment(
         group_metrics={"B2": group_metrics(groups, attacks_in_test),
                        "B3": queue_metrics(cases, attacks_in_test, days)},
         per_incident=per_incident, data_quality_signals=dq_signals, timings=timings, resources=resources,
-        sources=src, metrics_by_source=by_source,
+        sources=src, metrics_by_source=by_source, signals=sort_signals(rule_signals + anomaly_sigs),
     )
 
 

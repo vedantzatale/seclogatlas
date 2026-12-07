@@ -358,3 +358,29 @@ Brief items covered: **event correlation, alert prioritisation**.
 - Also: Windows PowerShell's `Set-Content -Encoding utf8` writes a BOM, which broke the import-isolation test. I now edit files only through tools that preserve encoding.
 
 Tests: 253 passing (11 new case tests).
+
+## Milestone 8 — Timeline reconstruction (2026-12-07)
+
+Brief item covered: **timeline reconstruction**.
+
+| File | Change |
+|---|---|
+| `contracts/timeline.py` | `Timeline`, `TimelineEntry`, `TimelinePhase`; schema **1.5.0** (additive) |
+| `timeline/builder.py` | Case timeline: all evidence, plus the case entities' activity within ±15 min of each piece of evidence. Entity timeline: one user or host over a window. Each event gets a one-line summary, the detectors that cited it and an indicative ATT&CK stage. Phases: one span per stage. |
+| `timeline/provenance.py` | Re-reads each referenced raw line (plain or gzip, one streaming pass per file, no extraction) and checks its SHA-256 |
+| `storage/event_store.py` | `get_events`; `entity_events`, which uses one indexed range scan per column (an OR across columns would full-scan the 99 M-row table); **read-only mode** |
+| harnesses | Both export `signals.jsonl`, so cases can be explained after the run |
+| `scripts/timeline.py` | CLI: `--rank 1`, `--case`, or `--entity` with `--start`/`--end`; `--verify-root`; `--out` writes JSON |
+
+Design decisions:
+- **Context limits** (200 per entity, 1,000 in total, the entries closest to evidence kept) live in a separate `TimelineConfig`. They are presentation settings, so the detection `config_hash` and signal IDs are unchanged.
+- **Stage rule:** rules outrank anomaly models, and the earliest stage wins. My first version took the *most advanced* stage, which labelled failed logons cited by R001/R002 and R005 as lateral movement. The demo exposed this.
+- **Phases** are per-stage spans. My first version used consecutive runs, which gave 18 alternating phases on the top demo case and was unreadable.
+- **Read-only store:** opening the store normally issues small writes. On LANL this failed with "database is locked" while the rule report was reading, and a dashboard reading during a job would hit the same failure.
+
+Results:
+- Demo, top case: 67 evidence and 1,000 context entries, built in 1.3 s. **All 1,086 raw references were verified** against the raw files.
+- Demo, case 2 (INC-006) reads as a kill chain: discovery 09:45, credential access (spray) 10:00, execution and exfiltration 10:10.
+- LANL (99.4 M events, read while another job was running): a 1-hour entity timeline with 5,000 entries for a busy server, a user or ANONYMOUS LOGON takes **2.7–3.6 s**.
+
+Tests: 274 passing (20 new timeline tests, run on plain and gzip sources, including tamper detection and reading while a writer holds the lock). The isolation test now also covers `timeline`.

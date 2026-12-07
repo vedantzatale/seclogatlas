@@ -58,5 +58,6 @@ from seclog_atlas.contracts.incidents import (
 )
 from seclog_atlas.contracts.queries import QueryExecution, QueryRequest, QuerySpec, QueryStatus, QueryType
 from seclog_atlas.contracts.telemetry import SourceCoverageRecord, coverage_status
+from seclog_atlas.contracts.timeline import Timeline, TimelineEntry, TimelinePhase, TimelineRole, make_timeline_id
 
 __all__ = [name for name in dir() if not name.startswith("_")]

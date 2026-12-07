@@ -244,6 +244,7 @@ class ExperimentResult:
     timings: Dict[str, float] = field(default_factory=dict)
     sources: List[int] = field(default_factory=list)            # SOURCE_CODE per population row
     metrics_by_source: Dict[str, Dict[str, Dict]] = field(default_factory=dict)
+    signals: List[DetectionSignal] = field(default_factory=list)   # security detections fed to B2/B3
 
 
 def population_days(population: Sequence[str], by_id: Mapping[str, NormalizedEvent]) -> Optional[float]:
@@ -320,6 +321,7 @@ def run_experiment(
         metrics=metrics, groups=groups, group_metrics=gmetrics,
         per_incident=per_incident_detection(attacks_in_test, predictions),
         data_quality_signals=data_quality, timings=timings, sources=sources, metrics_by_source=by_source,
+        signals=sort_signals(ctx.rule_signals + ctx.anomaly_signals),
     )
 
 
@@ -394,6 +396,11 @@ def export_results(result: ExperimentResult, out_dir: Path | str) -> Dict[str, P
         path = out / f"groups_{name}.jsonl"
         path.write_text("".join(g.model_dump_json() + "\n" for g in groups), encoding="utf-8")
         paths[f"groups_{name}"] = path
+    # the detections the cases cite, so timelines and the dashboard can attribute evidence
+    signals_path = out / "signals.jsonl"
+    signals_path.write_text("".join(s.model_dump_json() + "\n" for s in sort_signals(result.signals)),
+                            encoding="utf-8")
+    paths["signals"] = signals_path
 
     summary_path = out / "summary.json"
     summary_path.write_text(json.dumps(summary(result), indent=2, sort_keys=True) + "\n", encoding="utf-8")
