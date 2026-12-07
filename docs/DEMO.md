@@ -24,6 +24,8 @@
 ## 2. Overview page (1 min)
 
 - Show the metric tiles: **2 alerting cases in 2.4 days**, out of 116 detections and 12 cases.
+- **Funnel chart:** "thousands of events → 116 detections → 12 cases → 2 alerts". This is the core message.
+- **Risk chart:** every dot is a case. The two attack cases sit far right of the dashed alert line; everything benign sits on the left.
 - Show the table B0 → B3. Each layer improves on the previous one:
   - B0, rules only: F1 0.62
   - B1, + Isolation Forest: 0.74
@@ -40,7 +42,8 @@
 
 1. Select case #2 (INC-006).
 2. **Why this risk score:** evidence × diversity × context. It has 5 anomaly types across 4 sources and touches critical servers plus a device never seen in training. Every number has a written explanation.
-3. **Attack phases:** discovery (DNS reconnaissance) at 09:45, credential access (password spray, R008) at 10:00, then execution (rare process) and exfiltration (large transfer to a new host) at 10:10.
+3. **Attack graph:** boxes are computers, arrows are what the evidence shows between them, colour = attack stage. Follow the arrows from the attacker's machine to the servers it reached.
+4. **Attack phases:** discovery (DNS reconnaissance) at 09:45, credential access (password spray, R008) at 10:00, then execution (rare process) and exfiltration (large transfer to a new host) at 10:10.
 4. **Timeline:** red rows are evidence and white rows are surrounding context. Toggle "Evidence only".
 5. Click **"Verify every line against the raw logs"**. Every row is re-read from the original log file and its SHA-256 checked. Say: "every claim on screen is traceable to a raw log line."
 6. Optionally show case #1. It merged two incidents 3.5 h apart on the same server. This is a known limitation, explained in `evaluation.md`.
@@ -51,7 +54,10 @@
 
 ## 6. Scale, real data and architecture (2 min)
 
-- **Real data (LANL, Los Alamos):** 99.4 M events from 4 sources (88 GB store), ingested on this laptop at about 7,000 rows/s with under 1 GB of memory. Give the results from `evaluation.md` (LANL section).
+- **Real data (LANL, Los Alamos):** 99.4 M events from 4 sources (88 GB store), ingested on this laptop at about 7,000 rows/s with under 1 GB of memory.
+  - Switch to the second browser tab (http://localhost:8502, started with `scripts\run_demo.ps1 -Lanl` in a second terminal). It shows the same dashboard on the real LANL alert queue.
+  - Open one real case and show its attack graph. Say: "this is real enterprise data, not ours."
+  - Give the results from `evaluation.md` (LANL section).
 - **Supervised classification (CIC-IDS2017):** 2.5 M flows, 9 attack families, macro-F1 0.885. Class weighting raises rare-class recall from 0 to 0.43–1.0. Attack detection recall is 99.96% at a 0.18% false-positive rate.
 - **Architecture:** parser → store (SQLite here, PostgreSQL to share) → features → models → risk engine → API and dashboard.
   - Show http://localhost:8000/docs if the API is running.
