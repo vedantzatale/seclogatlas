@@ -15,8 +15,8 @@
 | Failed-login anomaly detection | M3 | ✅ R001, R002, R008 |
 | Unusual access detection | M3, M6 | ✅ R003, R005, R010, Isolation Forest |
 | Five anomaly types (MVP) | M6 | ✅ failed-login, unusual access, volume (R004, R011), unusual process (R009), DNS reconnaissance (R012); plus an anomaly model per source |
-| Event correlation | M4, M7 | ✅ auth time-window correlation; cross-source pending |
-| Alert prioritisation (risk engine) | M7 | ❌ |
+| Event correlation | M4, M7 | ✅ auth time-window correlation; ✅ cross-source cases (M7 step 1) |
+| Alert prioritisation (risk engine) | M7 | ✅ explained risk score + ranked queue (synthetic); LANL validation pending |
 | Timeline reconstruction | M8 | ❌ |
 | Investigation dashboard / alert dashboard (MVP) | M10 | ❌ |
 | AI: Isolation Forest, anomaly scoring | M3, M6 | ✅ one model per source |
