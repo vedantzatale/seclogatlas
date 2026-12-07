@@ -45,7 +45,7 @@ from seclog_atlas.detection.peers import fit_peer_groups
 from seclog_atlas.detection.signals import build_signal, sort_signals
 from seclog_atlas.detection.windows import Episodes, ts, windows_by_key
 
-RULES_VERSION = "m6-rules-1.2.0"
+RULES_VERSION = "m7-rules-1.3.0"
 
 
 @dataclass
@@ -60,6 +60,7 @@ class RuleBaseline:
     source_max_gap_seconds: Dict[str, float] = field(default_factory=dict)
     hosts: HostBaseline = field(default_factory=HostBaseline)
     peer_groups: Dict[str, int] = field(default_factory=dict)      # user -> cluster of similar access
+    known_hosts: Set[str] = field(default_factory=set)             # every host named by any training event
     version: str = RULES_VERSION
 
     def to_json(self) -> str:
@@ -72,6 +73,7 @@ class RuleBaseline:
             "source_max_gap_seconds": self.source_max_gap_seconds,
             "hosts": self.hosts.to_dict(),
             "peer_groups": self.peer_groups,
+            "known_hosts": sorted(self.known_hosts),
         }, indent=2, sort_keys=True)
 
     @classmethod
@@ -88,6 +90,7 @@ class RuleBaseline:
             source_max_gap_seconds=data["source_max_gap_seconds"],
             hosts=HostBaseline.from_dict(data["hosts"]),
             peer_groups=data["peer_groups"],
+            known_hosts=set(data["known_hosts"]),
         )
 
 
@@ -109,6 +112,10 @@ class RuleBaselineFitter:
     def add(self, event: NormalizedEvent) -> None:
         now = ts(event)
         self._hosts.add(event)
+        known = self.baseline.known_hosts
+        for host in (event.host_id, event.src_host_id, event.dst_host_id):   # LANL DNS resolves computer names
+            if host is not None:
+                known.add(host)
         source = event.source_type.value
         previous = self._last_seen.get(source)
         if previous is not None:

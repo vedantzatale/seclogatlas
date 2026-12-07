@@ -15,6 +15,9 @@ from seclog_atlas.contracts.common import (
 )
 from seclog_atlas.contracts.detection import (
     CO_OCCURRENCE_NOTE,
+    AlertCase,
+    RiskFactor,
+    make_case_id,
     CorrelationGroup,
     CorrelationLink,
     DetectionSignal,

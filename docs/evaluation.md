@@ -215,3 +215,41 @@ B2 groups: 12 alerting, 4 containing attack events (group precision 0.333); inci
 - Anomaly scoring on process and DNS finds what the first-occurrence rules skip by design: tool runs on further hosts, and the rest of a reconnaissance burst. DNS recall goes from 0.545 to 0.909.
 - The flow model adds 3 false positives and no true positives on top of R010/R011. Flows are the hardest source here: there are only 4 validation positives to pick its threshold.
 - Highest overall so far: **B2 F1 0.793, PR-AUC 0.803**, on synthetic data. These numbers verify the implementation; they are not real-world performance.
+
+## Milestone 7 step 1 — B3: cross-source cases + risk engine (synthetic)
+
+**B3 is the SecLog Atlas system itself** (`detection/cases.py`).
+
+How cases are built:
+- Security detections from all sources and all models join a **case** when they share a user or host within 4 h.
+- Cases that a new detection links are **merged**, so a chain such as attacker → target → further servers stays one case.
+- A case spans at most 24 h.
+- Hub hosts and users never link cases. These come from the training baseline: hosts used by ≥ max(50, 5 %) of users, and users active on ≥ max(50, 5 %) of hosts.
+
+How a case is scored: **risk = evidence × diversity × context**.
+- *Evidence:* the strongest detection per detector, with repeats discounted.
+- *Diversity:* +0.5 per extra anomaly type, +0.25 per extra source.
+- *Context:* ×1.5 if a critical asset is involved, ×1.5 if a device never seen in training is involved.
+- A case alerts at risk ≥ 6.0. All cases are ranked into the alert queue.
+- Event-level score: the case's risk mapped so 6.0 sits at 0.5, plus B1/100 as a tie-break.
+
+| Baseline | Precision | Recall | F1 | PR-AUC | FPR | Alerts (events) |
+|---|---|---|---|---|---|---|
+| B0 | 0.763 | 0.523 | 0.620 | 0.449 | 0.0028 | 76 |
+| B1 | 0.711 | 0.775 | 0.741 | 0.774 | 0.0050 | 121 |
+| B2 | 0.811 | 0.775 | 0.793 | **0.803** | 0.0031 | 106 |
+| **B3** | **0.827** | 0.775 | **0.800** | 0.773 | 0.0028 | 104 |
+
+**Analyst workload (what the risk engine is for):**
+
+| | Units to triage in the test period (2.4 days) |
+|---|---|
+| B1 | 121 alerted events |
+| B2 | 12 alerting groups (4 with attack events) |
+| **B3** | **2 alerting cases (0.83 per day), both attacks, covering all 3 incidents; the top-ranked case is an attack** |
+
+- The queue separates cleanly. The attack cases have risk 280 and 162. The highest benign case has 3.8 (one anomaly type, one source).
+- **Limitation found:** INC-004 and INC-005 are separate incidents on the same day against the same server, 3.5 h apart. B3 merged them into one case because they fall within the 4 h link gap.
+  - The gap was set before this run. I am not changing it after seeing test data.
+  - Whether to shorten it will be decided on validation (LANL).
+- B3's PR-AUC (0.773) is below B2's. Every event in a high-risk case gets the same high score, including the few benign events merged into it. Ranking *cases* is the job B3 does well (first attack at rank 1). Ranking single events is not.

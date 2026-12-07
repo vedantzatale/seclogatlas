@@ -50,6 +50,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "threshold": {"policy": "auto", "quantile": 0.99, "fixed": None},
     "correlation": {"max_gap_seconds": 3600, "max_span_seconds": 21600, "min_detections_for_alert": 2,
                     "alert_on_severity": "high", "entity_types": ["user", "host"], "exclude_entity_values": []},
+    "cases": {"link_gap_seconds": 14400, "max_span_seconds": 86400, "entity_types": ["user", "host"],
+              "hub_min_users": 50, "hub_min_hosts": 50, "hub_fraction": 0.05, "extra_hub_users": [],
+              "extra_hub_hosts": [], "critical_asset_min_users": 10, "type_bonus": 0.5, "source_bonus": 0.25,
+              "critical_asset_bonus": 0.5, "unknown_device_bonus": 0.5, "alert_min_risk": 6.0},
 }
 
 
@@ -190,6 +194,24 @@ class CorrelationConfig(_Strict):
     exclude_entity_values: List[str] = Field(default_factory=list, description="e.g. a host every user touches")
 
 
+class CasesConfig(_Strict):
+    """Cross-source correlation and risk engine (detection/cases.py)."""
+    link_gap_seconds: int = Field(..., ge=1)          # a detection joins cases active this recently
+    max_span_seconds: int = Field(..., ge=1)          # a case never spans longer than this
+    entity_types: List[str] = Field(..., min_length=1)
+    hub_min_users: int = Field(..., ge=1)             # host used by >= max(this, fraction x users) users: hub
+    hub_min_hosts: int = Field(..., ge=1)             # user active on >= max(this, fraction x hosts) hosts: hub
+    hub_fraction: float = Field(..., gt=0, le=1)
+    extra_hub_users: List[str] = Field(default_factory=list)
+    extra_hub_hosts: List[str] = Field(default_factory=list)
+    critical_asset_min_users: int = Field(..., ge=1)  # host used by this many users in training: critical
+    type_bonus: float = Field(..., ge=0)              # risk diversity per extra anomaly type
+    source_bonus: float = Field(..., ge=0)            # ... per extra telemetry source
+    critical_asset_bonus: float = Field(..., ge=0)
+    unknown_device_bonus: float = Field(..., ge=0)
+    alert_min_risk: float = Field(..., gt=0)
+
+
 class DetectionConfig(_Strict):
     version: str
     auth: AuthConfig
@@ -198,6 +220,7 @@ class DetectionConfig(_Strict):
     anomaly: AnomalyConfig
     threshold: ThresholdConfig
     correlation: CorrelationConfig
+    cases: CasesConfig
 
     @property
     def config_hash(self) -> str:

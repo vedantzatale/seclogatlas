@@ -10,17 +10,18 @@
 |---|---|---|
 | Log ingestion | M2, M5 | ✅ streaming, LANL scale |
 | Common event schema | M1 | ✅ `NormalizedEvent` 1.3.0 |
-| Three log sources (MVP) | M5 | ⚠️ parsers for auth/process/DNS/flows; detection is auth-only |
-| User/device baselines | M6 | ⚠️ user only |
+| Three log sources (MVP) | M5, M6 | ✅ auth, process, flows, DNS ingested and detected; LANL append of the 3 other sources running |
+| User/device baselines | M6 | ✅ user profiles + peer groups; per-host process/destination/DNS baselines (persisted) |
 | Failed-login anomaly detection | M3 | ✅ R001, R002, R008 |
-| Unusual access detection | M3 | ✅ R003, R005, Isolation Forest |
-| Five anomaly types (MVP) | M6 | ⚠️ auth types only |
+| Unusual access detection | M3, M6 | ✅ R003, R005, R010, Isolation Forest |
+| Five anomaly types (MVP) | M6 | ✅ failed-login, unusual access, volume (R004, R011), unusual process (R009), DNS reconnaissance (R012); plus an anomaly model per source |
 | Event correlation | M4, M7 | ✅ auth time-window correlation; cross-source pending |
 | Alert prioritisation (risk engine) | M7 | ❌ |
 | Timeline reconstruction | M8 | ❌ |
 | Investigation dashboard / alert dashboard (MVP) | M10 | ❌ |
-| AI: Isolation Forest, anomaly scoring | M3 | ✅ |
-| AI: clustering, classification, sequence statistics | M6, M9 | ❌ |
+| AI: Isolation Forest, anomaly scoring | M3, M6 | ✅ one model per source |
+| AI: clustering, sequence statistics | M6 | ✅ peer-group k-means; per-user destination Markov surprisal |
+| AI: classification | M9 | ❌ (needs a fully labelled CIC-style dataset) |
 | Architecture: parser → (queue) → OpenSearch/PostgreSQL → features → models → risk engine → dashboard | M9 | ⚠️ SQLite only |
 | Stack: Python, PostgreSQL/OpenSearch, Pandas, scikit-learn, FastAPI, React/Streamlit, Docker | M9, M10 | ⚠️ |
 | Data: public defensive datasets (CIC-style intrusion data, synthetic auth logs, system logs) | M5, M9 | ⚠️ LANL + synthetic; CIC-style pending |
@@ -38,7 +39,7 @@
 | 3 | Detection: config, rules R001–R008, leakage-safe features, Isolation Forest, threshold, model card | failed-login, unusual access, IF | ✅ |
 | 4 | Correlation (B2) + evaluation harness (demo generator, campaign-aware split, B0/B1/B2, metrics, CLIs) | correlation, evaluation | ✅ |
 | 5 | **Real data at laptop scale**: streaming ingestion/detection/evaluation (done); three LANL sources in one window; first LANL results; false-positive calibration on validation only | 3 sources, high volume, false positives | in progress |
-| 6 | **Behavioural baselines and the five anomaly types**: persisted user *and* device profiles; anomaly types across sources (failed-login, unusual access, unusual process on a host, unusual network/DNS behaviour, volume bursts); sequence statistics; peer-group clustering | baselines, 5 anomaly types, clustering, sequence statistics | |
+| 6 | **Behavioural baselines and the five anomaly types**: persisted user *and* device profiles; anomaly types across sources (failed-login, unusual access, unusual process on a host, unusual network/DNS behaviour, volume bursts); sequence statistics; peer-group clustering | baselines, 5 anomaly types, clustering, sequence statistics | synthetic done; LANL run pending |
 | 7 | **Cross-source correlation + risk engine**: entity correlation across sources; risk score per alert and entity (severity, anomaly strength, asset/user context, correlation); ranked alert queue | correlation, alert prioritisation | |
 | 8 | **Timeline reconstruction**: per-alert and per-entity chronological timeline across sources with provenance back to raw lines | timeline | |
 | 9 | **Architecture and classification**: storage interface with PostgreSQL backend (SQLite for the laptop), FastAPI service, Docker Compose; supervised classifier with class-imbalance handling on a fully labelled CIC-style dataset | architecture, stack, classification, data | |

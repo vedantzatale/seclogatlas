@@ -57,13 +57,15 @@ from seclog_atlas.detection.features import EventFeatureExtractor
 from seclog_atlas.detection.host_rules import HostRuleEngine
 from seclog_atlas.detection.rules import AuthRuleEngine, GapRule, QualityRule, RuleBaseline, RuleBaselineFitter
 from seclog_atlas.evaluation.labels import attack_events
-from seclog_atlas.evaluation.metrics import binary_metrics, group_metrics, per_incident_detection
+from seclog_atlas.detection.cases import EntityContext, build_cases
+from seclog_atlas.evaluation.metrics import binary_metrics, group_metrics, per_incident_detection, queue_metrics
 from seclog_atlas.evaluation.population import SOURCE_CODE, in_population, metrics_by_source
 from seclog_atlas.evaluation.splits import TimeCuts, campaign_time_cuts, campaigns_from_attacks
 from seclog_atlas.utils.resources import peak_memory_mb
 
 STREAM_BASELINES = {"B0": "Rules only", "B1": "Rules + Isolation Forest",
-                    "B2": "Rules + Isolation Forest + time-window correlation"}
+                    "B2": "Rules + Isolation Forest + time-window correlation",
+                    "B3": "SecLog Atlas: cross-source cases + risk engine"}
 MAX_WARNINGS_KEPT = 1000
 
 
@@ -335,6 +337,8 @@ def run_streaming_experiment(
     phase = "train"
     events_seen = 0
     population = 0
+    first_test_time: Optional[datetime] = None
+    last_test_time: Optional[datetime] = None
 
     def keep_dq(signals: Iterable[DetectionSignal]) -> None:
         dq_signals.extend(s for s in signals if s.created_at >= cut1)
@@ -381,6 +385,9 @@ def run_streaming_experiment(
             # registered before any rule sees the event, so signals completed by it can cite it
             idx = population
             population += 1
+            if first_test_time is None:
+                first_test_time = when
+            last_test_time = when
             pop_file.write(eid + "\n")
             pop_y.append(1 if eid in attacks else 0)
             pop_src.append(SOURCE_CODE[event.source_type])
@@ -446,6 +453,24 @@ def run_streaming_experiment(
     predictions["B2"] = alerted.astype(np.int8)
     scores["B2"] = alerted.astype(float) + scores["B1"] / 2.01
 
+    cases = build_cases(rule_signals + sort_signals(anomaly_sigs), config,
+                        EntityContext.from_baseline(baseline, config))
+    case_risk = np.zeros(population, dtype=float)
+    case_alerted = np.zeros(population, dtype=bool)
+    for case in cases:
+        idxs = sorted({i for sid in case.signal_ids for i in signal_index[sid]})
+        if idxs:
+            case_risk[idxs] = np.maximum(case_risk[idxs], case.risk_score)
+            if case.alert:
+                case_alerted[idxs] = True
+    risk_threshold = config.cases.alert_min_risk
+    with np.errstate(invalid="ignore", divide="ignore"):
+        risk_rank = np.where(case_risk > 0, case_risk / (case_risk + risk_threshold), 0.0)
+    predictions["B3"] = case_alerted.astype(np.int8)
+    scores["B3"] = risk_rank + scores["B1"] / 100
+    days = ((last_test_time - first_test_time).total_seconds() / 86_400
+            if first_test_time is not None and last_test_time > first_test_time else None)
+
     attacks_in_test = {e: attacks[e] for e in attack_index}
     metrics = {name: binary_metrics(y, predictions[name], scores[name]) for name in STREAM_BASELINES}
     by_source = metrics_by_source(y, src, predictions, scores)
@@ -472,7 +497,9 @@ def run_streaming_experiment(
     return StreamExperimentResult(
         dataset_id=dataset_id, label_completeness=label_completeness, config=config, trained=trained,
         population_path=pop_path, y=y, attacks_in_test=attacks_in_test, predictions=predictions, scores=scores,
-        metrics=metrics, groups={"B2": groups}, group_metrics={"B2": group_metrics(groups, attacks_in_test)},
+        metrics=metrics, groups={"B2": groups, "B3": cases},
+        group_metrics={"B2": group_metrics(groups, attacks_in_test),
+                       "B3": queue_metrics(cases, attacks_in_test, days)},
         per_incident=per_incident, data_quality_signals=dq_signals, timings=timings, resources=resources,
         sources=src, metrics_by_source=by_source,
     )

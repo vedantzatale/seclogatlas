@@ -66,8 +66,14 @@ def main(argv: list[str] | None = None) -> int:
         cells = "".join(_cell(m[k], 10 if k == "precision" else 8) for k in ("precision", "recall", "f1", "pr_auc", "fpr"))
         print(f"{name:<4}{cells}{m['alerts']:>8}")
     for name, g in s["group_metrics"].items():
-        print(f"{name} groups: {g['alerting_groups']} alerting, {g['alerting_groups_with_attack']} with attack events, "
-              f"incident recall {g['incident_recall']}")
+        if "alerting_cases" in g:
+            print(f"{name} cases: {g['alerting_cases']} alerting ({g['alerts_per_day']}/day), "
+                  f"{g['alerting_cases_with_attack']} with attack events, incident recall {g['incident_recall']}, "
+                  f"precision@5 {g['precision_at_5']}, @10 {g['precision_at_10']}, "
+                  f"first attack case at rank {g['first_attack_rank']}")
+        else:
+            print(f"{name} groups: {g['alerting_groups']} alerting, {g['alerting_groups_with_attack']} with attack "
+                  f"events, incident recall {g['incident_recall']}")
     for row in incident_table_rows(s["per_incident"], list(s["metrics"])):
         print("  " + "  ".join(row))
     if s["label_caveat"]:

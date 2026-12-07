@@ -71,6 +71,25 @@ def group_metrics(groups: Iterable[CorrelationGroup], attacks: Mapping[str, str]
             "incident_recall": incident_recall, "undefined": undefined}
 
 
+def queue_metrics(cases, attacks: Mapping[str, str], days: Optional[float], ks=(5, 10, 20)) -> Dict:
+    """
+    Alert-queue quality for ranked cases (AlertCase.priority_rank): the share of the top-k
+    cases that contain an attack event, the rank of the first attack case, alerts per day,
+    and how many incidents have at least one event in an alerting case.
+    """
+    ranked = sorted(cases, key=lambda c: c.priority_rank)
+    hit = [any(e in attacks for e in c.event_ids) for c in ranked]
+    out = group_metrics(ranked, attacks)
+    out = {("cases" if k == "groups" else k.replace("groups", "cases").replace("group_", "case_")): v
+           for k, v in out.items()}
+    for k in ks:
+        out[f"precision_at_{k}"] = round(sum(hit[:k]) / min(k, len(hit)), 6) if hit else None
+    out["first_attack_rank"] = hit.index(True) + 1 if any(hit) else None
+    alerting = sum(1 for c in ranked if c.alert)
+    out["alerts_per_day"] = round(alerting / days, 3) if days else None
+    return out
+
+
 def per_incident_detection(attacks: Mapping[str, str], predictions: Mapping[str, Mapping[str, int]]) -> Dict:
     """{incident: {"events": n, baseline: detected events}} for attack events in the population."""
     totals = Counter(attacks.values())

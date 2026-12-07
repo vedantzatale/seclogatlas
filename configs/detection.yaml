@@ -115,3 +115,22 @@ correlation:          # conventional time-window correlation, baseline B2 (FR-18
   alert_on_severity: high         # a single detection of this severity alerts on its own
   entity_types: [user, host]      # entity kinds that can link detections
   exclude_entity_values: []       # e.g. ["host:C586"] for a host every user touches
+
+cases:                # cross-source correlation + risk engine, the full system B3 (detection/cases.py)
+  link_gap_seconds: 14400         # a detection joins (and merges) cases active within 4 h on a shared user/host
+  max_span_seconds: 86400         # a case never spans more than 24 h
+  entity_types: [user, host]
+  # hubs never link cases: hosts used by >= max(50, 5 % of users) users in training, users active on
+  # >= max(50, 5 % of hosts) hosts, flow destinations contacted by >= max(50, 5 % of sources)
+  hub_min_users: 50
+  hub_min_hosts: 50
+  hub_fraction: 0.05
+  extra_hub_users: []
+  extra_hub_hosts: []
+  critical_asset_min_users: 10    # host used by this many users in training counts as a critical asset
+  # risk = evidence x diversity x context (a ranking, not a probability)
+  type_bonus: 0.5                 # diversity +0.5 per extra anomaly type
+  source_bonus: 0.25              # diversity +0.25 per extra telemetry source
+  critical_asset_bonus: 0.5       # context x1.5 when a critical asset is involved
+  unknown_device_bonus: 0.5       # context x1.5 when a device never seen in training is involved
+  alert_min_risk: 6.0

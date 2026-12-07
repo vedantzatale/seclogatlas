@@ -30,6 +30,7 @@ import sklearn
 
 from seclog_atlas.contracts import (
     SCHEMA_VERSION,
+    AlertCase,
     CorrelationGroup,
     DetectionSignal,
     EvaluationLabel,
@@ -53,6 +54,7 @@ from seclog_atlas.detection import (
     set_threshold,
 )
 from seclog_atlas.detection.anomaly_detector import MODEL_VERSION, rank_scores, source_threshold_policy
+from seclog_atlas.detection.cases import CASES_VERSION, EntityContext, build_cases, risk_rank_score
 from seclog_atlas.detection.signals import sort_signals
 from seclog_atlas.detection.source_features import SOURCE_FEATURE_VERSION, extract_source_features
 from seclog_atlas.detection.correlation import CORRELATOR_VERSION, SEVERITY_RANK
@@ -60,7 +62,7 @@ from seclog_atlas.detection.features import FEATURE_VERSION
 from seclog_atlas.detection.rules import RULES_VERSION
 from seclog_atlas.evaluation.labels import attack_events, load_dataset_labels
 from seclog_atlas.detection.auth import chronological
-from seclog_atlas.evaluation.metrics import binary_metrics, group_metrics, per_incident_detection
+from seclog_atlas.evaluation.metrics import binary_metrics, group_metrics, per_incident_detection, queue_metrics
 from seclog_atlas.evaluation.population import (
     POPULATION_DESCRIPTION,
     SOURCE_CODE,
@@ -151,6 +153,7 @@ class BaselineContext:
     anomaly_rank: Dict[str, float]                # per-model score mapped so its threshold is 0.5 (ranking only)
     anomaly_alert: Set[str]                       # rows whose raw score >= their own model's threshold
     anomaly_signals: List[DetectionSignal]        # IF signals for those rows (all models)
+    entity_context: EntityContext = field(default_factory=EntityContext)   # hubs/assets from training
 
 
 BaselineOutput = Tuple[Dict[str, int], Dict[str, float], Optional[List[CorrelationGroup]]]
@@ -197,9 +200,27 @@ def _b2(ctx: BaselineContext) -> BaselineOutput:
     return pred, scores, groups
 
 
+def _b3(ctx: BaselineContext) -> BaselineOutput:
+    """The full system: cross-source cases + risk engine; events ranked by their case's risk."""
+    cases = build_cases(ctx.rule_signals + ctx.anomaly_signals, ctx.config, ctx.entity_context)
+    threshold = ctx.config.cases.alert_min_risk
+    risk: Dict[str, float] = {}
+    alerted = set()
+    for case in cases:
+        for e in case.event_ids:
+            risk[e] = max(risk.get(e, 0.0), case.risk_score)
+        if case.alert:
+            alerted.update(case.event_ids)
+    _, b1_scores, _ = _b1(ctx)
+    pred = {e: int(e in alerted) for e in ctx.population}
+    scores = {e: risk_rank_score(risk.get(e, 0.0), threshold) + b1_scores[e] / 100 for e in ctx.population}
+    return pred, scores, cases
+
+
 register_baseline("B0", "Rules only", _b0)
 register_baseline("B1", "Rules + Isolation Forest", _b1)
 register_baseline("B2", "Rules + Isolation Forest + time-window correlation", _b2)
+register_baseline("B3", "SecLog Atlas: cross-source cases + risk engine", _b3)
 
 
 # ---- experiment -------------------------------------------------------------------
@@ -223,6 +244,14 @@ class ExperimentResult:
     timings: Dict[str, float] = field(default_factory=dict)
     sources: List[int] = field(default_factory=list)            # SOURCE_CODE per population row
     metrics_by_source: Dict[str, Dict[str, Dict]] = field(default_factory=dict)
+
+
+def population_days(population: Sequence[str], by_id: Mapping[str, NormalizedEvent]) -> Optional[float]:
+    """Length of the test population in days (first to last event), for alerts per day."""
+    if not population:
+        return None
+    seconds = (by_id[population[-1]].event_time - by_id[population[0]].event_time).total_seconds()
+    return seconds / 86_400 if seconds > 0 else None
 
 
 def run_experiment(
@@ -263,6 +292,7 @@ def run_experiment(
     ctx = BaselineContext(
         config=config, population=population, events_by_id=by_id, rule_signals=rule_signals,
         anomaly_rank=rank, anomaly_alert=alert, anomaly_signals=sort_signals(model_signals),
+        entity_context=EntityContext.from_baseline(trained.rule_baseline, config),
     )
     timings["detect_s"] = round(time.perf_counter() - t1, 3)
 
@@ -278,7 +308,8 @@ def run_experiment(
         metrics[name] = binary_metrics(y, [pred[e] for e in population], [sc[e] for e in population])
         if grp is not None:
             groups[name] = grp
-            gmetrics[name] = group_metrics(grp, attacks_in_test)
+            gmetrics[name] = (queue_metrics(grp, attacks_in_test, population_days(population, by_id))
+                              if grp and isinstance(grp[0], AlertCase) else group_metrics(grp, attacks_in_test))
         timings[f"{name}_s"] = round(time.perf_counter() - t, 3)
 
     by_source = metrics_by_source(y, sources, {n: [predictions[n][e] for e in population] for n in names},
@@ -382,7 +413,7 @@ def run_manifest(result: ExperimentResult) -> Dict:
         "git_commit": _git_commit(),
         "versions": {"schema": SCHEMA_VERSION, "harness": HARNESS_VERSION, "rules": RULES_VERSION,
                      "features": FEATURE_VERSION, "source_features": SOURCE_FEATURE_VERSION,
-                     "model": MODEL_VERSION, "correlation": CORRELATOR_VERSION,
+                     "model": MODEL_VERSION, "correlation": CORRELATOR_VERSION, "cases": CASES_VERSION,
                      "config": cfg.version, "python": platform.python_version(),
                      "scikit_learn": sklearn.__version__, "numpy": np.__version__},
         "config_hash": cfg.config_hash,

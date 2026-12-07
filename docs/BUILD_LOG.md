@@ -330,3 +330,31 @@ Synthetic result:
 - Low-and-slow incident: 20 of its 30 events caught in B2.
 
 Tests: 242 passing.
+
+**Step 4 — LANL append finished**
+- Result: 44,705,713 rows appended (process 21.6 M, flows 22.9 M, DNS 0.2 M), 0 rejected.
+- Throughput: 7,186 rows/s including the index rebuild on the combined table. Peak memory 695 MB.
+- **The LANL store now holds 99.4 M events from 4 sources (88 GB).**
+
+## Milestone 7 — Cross-source correlation and risk engine (in progress)
+
+Brief items covered: **event correlation, alert prioritisation**.
+
+**Step 1 — cases and the risk engine (B3)**
+
+| File | Change |
+|---|---|
+| `contracts/detection.py` | New `AlertCase` and `RiskFactor`; schema **1.4.0** (additive) |
+| `detection/cases.py` | Merging correlation over shared users and hosts (4 h link gap, 24 h span cap, hubs excluded), then risk = evidence × diversity × context with every factor explained, then a ranked queue |
+| `detection/rules.py` | The baseline also records every host named in training (`known_hosts`; `m7-rules-1.3.0`) |
+| `evaluation/metrics.py` | `queue_metrics`: precision@k, first attack rank, alerts per day, case precision, incident recall |
+| harnesses, `run_baselines.py` | B3 registered in both harnesses (still byte-identical) |
+
+- **Bug caught by a new test:** hosts that only *initiate* logons were not known to the baseline. On LANL every workstation would have counted as an "unknown device" and inflated risk. Fixed with the `known_hosts` record.
+- Synthetic result:
+  - B3 F1 **0.800** (best).
+  - **2 alerting cases in 2.4 test days, both attacks, all 3 incidents covered, attack ranked first.** B2 gave 12 groups and B1 121 events.
+- Limitation recorded: two incidents on one server 3.5 h apart merged into one case. The gap is not tuned on test.
+- Also: Windows PowerShell's `Set-Content -Encoding utf8` writes a BOM, which broke the import-isolation test. I now edit files only through tools that preserve encoding.
+
+Tests: 253 passing (11 new case tests).
