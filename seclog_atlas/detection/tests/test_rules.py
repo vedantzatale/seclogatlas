@@ -6,8 +6,8 @@ import pytest
 
 from seclog_atlas.contracts import Severity, SignalCategory, SourceType
 from seclog_atlas.detection import detect_rule_matches, fit_rule_baseline, load_config, sanitize_events
-from seclog_atlas.detection.rules import RuleBaseline
-from seclog_atlas.detection.tests.conftest import ev, ids
+from seclog_atlas.detection.rules import RULES_VERSION, RuleBaseline
+from seclog_atlas.detection.tests.conftest import T0, ev, ids
 from seclog_atlas.ingestion import DatasetManifest, ingest_dataset
 from seclog_atlas.ingestion.tests.conftest import FIXTURE_MANIFEST
 
@@ -147,6 +147,34 @@ def test_r007_silent_source_cites_bounding_events(cfg):
     assert only(run([ev(0, source=SourceType.DNS), ev(3000, source=SourceType.DNS)], cfg), "R007") == []
 
 
+def _daily(source, gap_hours, days=4, start_day=0):
+    """One quiet period of gap_hours per day for a source, otherwise an event every 10 minutes."""
+    out = []
+    for day in range(start_day, start_day + days):
+        base = day * 86_400
+        out += [ev(base + t, source=source) for t in range(0, int((24 - gap_hours) * 3600), 600)]
+    return out
+
+
+def test_r007_learns_a_sources_normal_silence(cfg):
+    # DNS is quiet 10 h every night in training: a 10 h silence later is normal, a 30 h one is not.
+    baseline = fit_rule_baseline(_daily(SourceType.DNS, 10), cfg)
+    assert 10 * 3600 <= baseline.source_max_gap_seconds["dns"] <= 11 * 3600
+    normal = _daily(SourceType.DNS, 10, days=2, start_day=4)
+    assert only(detect_rule_matches(normal, baseline, cfg), "R007") == []
+    outage = [ev(4 * 86_400, source=SourceType.DNS), ev(4 * 86_400 + 30 * 3600, source=SourceType.DNS)]
+    [signal] = only(detect_rule_matches(outage, baseline, cfg), "R007")
+    assert signal.matched_features["training_max_gap_seconds"] == baseline.source_max_gap_seconds["dns"]
+
+
+def test_r007_one_outage_in_training_does_not_become_normal(cfg):
+    events = _daily(SourceType.AUTH, 1, days=5)
+    events = [e for e in events if not (2 * 86_400 + 3600 <= e.event_time.timestamp() - T0.timestamp()
+                                        < 2 * 86_400 + 9 * 3600)]           # 8 h outage on day 2
+    baseline = fit_rule_baseline(events, cfg)
+    assert baseline.source_max_gap_seconds["auth"] < 2 * 3600
+
+
 # R008 -----------------------------------------------------------------------
 
 def test_r008_password_spray(cfg):
@@ -193,4 +221,4 @@ def test_baseline_round_trips_and_rejects_other_versions(cfg):
     baseline = fit_rule_baseline([ev(t, dst=f"C{t % 3}") for t in range(30)], cfg)
     assert RuleBaseline.from_json(baseline.to_json()) == baseline
     with pytest.raises(ValueError, match="refit"):
-        RuleBaseline.from_json(baseline.to_json().replace("m3-rules-1.0.0", "m3-rules-0.1"))
+        RuleBaseline.from_json(baseline.to_json().replace(RULES_VERSION, "m3-rules-0.1"))

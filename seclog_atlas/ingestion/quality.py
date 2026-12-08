@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from typing import Any, Dict, List
+from collections import Counter, defaultdict
+from typing import Any, Dict, List, Optional, Sequence
 
-from seclog_atlas.contracts import SCHEMA_VERSION, CORE_FIELDS, NormalizedEvent, QualityCode, SourceType
-from seclog_atlas.ingestion.pipeline import IngestionResult
+from seclog_atlas.contracts import (
+    SCHEMA_VERSION,
+    CORE_FIELDS,
+    NormalizedEvent,
+    ParseErrorRecord,
+    QualityCode,
+    SourceCoverageRecord,
+    SourceType,
+)
+from seclog_atlas.ingestion.manifest import DatasetManifest
+from seclog_atlas.ingestion.pipeline import IngestionResult, SourceStats
 
 REPORTED_FIELDS: Dict[SourceType, List[str]] = {
     SourceType.AUTH: ["user_id", "target_user_id", "src_host_id", "dst_host_id", "host_id"],
@@ -14,30 +23,64 @@ REPORTED_FIELDS: Dict[SourceType, List[str]] = {
     SourceType.DNS: ["src_host_id", "host_id", "dns_query"],
     SourceType.NETFLOW: ["src_host_id", "dst_host_id", "host_id", "src_port", "dst_port", "protocol"],
 }
+ERROR_SAMPLE = 100
+
+
+class QualityAccumulator:
+    """Constant-memory running counts for the quality report, fed one event at a time."""
+
+    def __init__(self) -> None:
+        self.events: Counter = Counter()
+        self.represented: Counter = Counter()
+        self.present: Dict[SourceType, Counter] = defaultdict(Counter)
+        self.flags: Dict[SourceType, Counter] = defaultdict(Counter)
+        self.error_reasons: Counter = Counter()
+        self.error_sample: List[ParseErrorRecord] = []
+
+    def add_event(self, event: NormalizedEvent) -> None:
+        source = event.source_type
+        self.events[source] += 1
+        self.represented[source] += event.multiplicity
+        present = self.present[source]
+        for name in REPORTED_FIELDS[source]:
+            if getattr(event, name) is not None:
+                present[name] += 1
+        for flag in event.quality_flags:
+            if flag.code != QualityCode.RELATIVE_TIMESTAMP:
+                self.flags[source][f"{flag.code.value}:{flag.field}"] += 1
+
+    def add_error(self, error: ParseErrorRecord) -> None:
+        self.error_reasons[_reason_class(error.error)] += 1
+        if len(self.error_sample) < ERROR_SAMPLE:
+            self.error_sample.append(error)
 
 
 def build_quality_report(result: IngestionResult) -> Dict[str, Any]:
-    by_source: Dict[SourceType, List[NormalizedEvent]] = {s: [] for s in result.stats}
+    acc = QualityAccumulator()
     for event in result.events:
-        by_source[event.source_type].append(event)
+        acc.add_event(event)
+    for error in result.parse_errors:
+        acc.add_error(error)
+    return quality_report(result.manifest, result.stats, acc, result.coverage)
 
+
+def quality_report(
+    manifest: DatasetManifest,
+    stats: Dict[SourceType, SourceStats],
+    acc: QualityAccumulator,
+    coverage: Sequence[SourceCoverageRecord],
+) -> Dict[str, Any]:
     sources: Dict[str, Any] = {}
-    for source_type, stat in result.stats.items():
-        events = by_source[source_type]
-        n = len(events)
-        completeness = {
-            name: (round(sum(getattr(e, name) is not None for e in events) / n, 4) if n else None)
+    for source_type, stat in stats.items():
+        n = acc.events[source_type]
+        completeness: Dict[str, Optional[float]] = {
+            name: (round(acc.present[source_type][name] / n, 4) if n else None)
             for name in REPORTED_FIELDS[source_type]
         }
-        flag_counts: Counter = Counter()
-        for event in events:
-            for flag in event.quality_flags:
-                if flag.code != QualityCode.RELATIVE_TIMESTAMP:
-                    flag_counts[f"{flag.code.value}:{flag.field}"] += 1
         sources[source_type.value] = {
             "rows_read": stat.rows_read,
             "events": stat.events,
-            "rows_represented": sum(e.multiplicity for e in events),
+            "rows_represented": acc.represented[source_type],
             "rejected": stat.rejected,
             "duplicates_collapsed": stat.duplicates_collapsed,
             "out_of_order_rows": stat.out_of_order_rows,
@@ -47,34 +90,34 @@ def build_quality_report(result: IngestionResult) -> Dict[str, Any]:
             ],
             "core_fields": sorted(CORE_FIELDS[source_type]),
             "field_completeness": completeness,
-            "quality_flags": dict(sorted(flag_counts.items())),
+            "quality_flags": dict(sorted(acc.flags[source_type].items())),
         }
 
     return {
-        "dataset_id": result.manifest.dataset_id,
+        "dataset_id": manifest.dataset_id,
         "schema_version": SCHEMA_VERSION,
-        "time_basis": result.manifest.time_basis.value,
-        "time_anchor_utc": result.manifest.time_anchor_utc.isoformat() if result.manifest.time_anchor_utc else None,
+        "time_basis": manifest.time_basis.value,
+        "time_anchor_utc": manifest.time_anchor_utc.isoformat() if manifest.time_anchor_utc else None,
         "totals": {
-            "rows_read": result.rows_read,
-            "events": len(result.events),
-            "rejected": result.rows_rejected,
-            "duplicates_collapsed": sum(s.duplicates_collapsed for s in result.stats.values()),
+            "rows_read": sum(s.rows_read for s in stats.values()),
+            "events": sum(acc.events.values()),
+            "rejected": sum(s.rejected for s in stats.values()),
+            "duplicates_collapsed": sum(s.duplicates_collapsed for s in stats.values()),
         },
         "sources": sources,
-        "parse_error_reasons": dict(Counter(_reason_class(e.error) for e in result.parse_errors)),
+        "parse_error_reasons": dict(acc.error_reasons),
         "parse_errors": [
             {"source_event_id": e.source_event_id, "line": e.line_number, "error": e.error}
-            for e in result.parse_errors[:100]
+            for e in acc.error_sample
         ],
         "coverage": {
-            "records": len(result.coverage),
+            "records": len(coverage),
             "unavailable": [
                 {"source_type": r.source_type.value, "host_id": r.host_id,
                  "start": r.window.start.isoformat(), "end": r.window.end.isoformat(), "note": r.note}
-                for r in result.coverage if r.status.value == "unavailable"
+                for r in coverage if r.status.value == "unavailable"
             ],
-            "note": None if result.coverage else "No coverage records: availability is UNKNOWN for all sources.",
+            "note": None if coverage else "No coverage records: availability is UNKNOWN for all sources.",
         },
     }
 

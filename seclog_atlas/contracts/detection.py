@@ -122,3 +122,43 @@ class CorrelationGroup(ContractModel):
 
 def make_group_id(signal_ids: List[str] | Tuple[str, ...]) -> str:
     return f"GRP-{stable_hash(*signal_ids)}"
+
+
+class RiskFactor(ContractModel):
+    """One multiplicative or additive part of a case's risk score, with its explanation."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(..., min_length=1)
+    value: float
+    detail: str = Field(..., min_length=1)
+
+
+class AlertCase(ContractModel):
+    """
+    Cross-source case (Milestone 7): detections from any source linked through shared
+    users and hosts, possibly via several hops, scored by the risk engine. The unit an
+    analyst triages; `priority_rank` orders the alert queue (1 = look first).
+    risk_score is a ranking, not a probability.
+    """
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    case_id: str = Field(..., pattern=r"^CASE-[0-9a-f]{16}$")
+    signal_ids: Tuple[str, ...] = Field(..., min_length=1)
+    event_ids: Tuple[str, ...] = Field(..., min_length=1)
+    entity_keys: Tuple[str, ...] = ()
+    window: TimeWindow
+    sources: Tuple[str, ...] = Field(..., min_length=1, description="Telemetry sources of the cited events")
+    anomaly_types: Tuple[str, ...] = Field(..., min_length=1, description="e.g. failed_login, unusual_process")
+    detectors: Tuple[str, ...] = Field(..., min_length=1)
+    risk_score: float = Field(..., ge=0)
+    risk_factors: Tuple[RiskFactor, ...] = Field(..., min_length=1)
+    alert: bool
+    priority_rank: int = Field(..., ge=1)
+    reason: str = Field(..., min_length=1)
+    correlator_version: str
+    config_hash: str
+    note: str = CO_OCCURRENCE_NOTE
+
+
+def make_case_id(signal_ids: List[str] | Tuple[str, ...]) -> str:
+    return f"CASE-{stable_hash(*sorted(signal_ids))}"

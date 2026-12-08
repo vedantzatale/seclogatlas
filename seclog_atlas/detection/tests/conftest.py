@@ -30,6 +30,18 @@ def ev(t, user="U1@D", src="C1", dst="C2", ok=True, action="auth_logon", mult=1,
         multiplicity=mult, quality_flags=flags, raw_attributes=raw or {}, **fields)
 
 
+def proc(t, host, name, user="U1@D", start=True):
+    """A process start (or end) event on `host`."""
+    return ev(t, user=user, src=None, dst=None, source=SourceType.PROCESS, host_id=host, process_name=name,
+              action="process_start" if start else "process_end")
+
+
+def flow(t, src, dst, port="445", nbytes=5_000):
+    """A network flow from src to dst."""
+    return ev(t, user=None, src=src, dst=dst, source=SourceType.NETFLOW, host_id=src, dst_port=port,
+              protocol="6", action="flow", raw={"byte_count": nbytes})
+
+
 def ids(signal):
     return list(signal.event_ids)
 

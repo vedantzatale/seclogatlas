@@ -43,9 +43,23 @@ def test_ingests_with_designed_quality_cases(demo):
     assert sum(s.duplicates_collapsed for s in result.stats.values()) > 0
     assert any(e.user_id is None for e in result.events)                 # '?' rows kept, flagged
     attacks = attack_events(labels)
-    assert len(attacks) == info["attack_rows"] == 78
-    assert Counter(attacks.values()) == {"INC-001": 13, "INC-002": 16, "INC-003": 10,
-                                         "INC-004": 13, "INC-005": 10, "INC-006": 16}
+    assert len(attacks) == sum(info["attack_rows_by_source"].values())
+    source_of = {e.event_id: e.source_type.value for e in result.events}
+    auth_attacks = {e: i for e, i in attacks.items() if source_of[e] == "auth"}
+    assert len(auth_attacks) == info["attack_rows"] == 78
+    assert Counter(auth_attacks.values()) == {"INC-001": 13, "INC-002": 16, "INC-003": 10,
+                                              "INC-004": 13, "INC-005": 10, "INC-006": 16}
+    # every incident leaves cross-source evidence (DNS, flows, tool process, exfiltration)
+    other = Counter(source_of[e] for e in attacks if source_of[e] != "auth")
+    assert set(other) == {"process", "netflow", "dns"}
+
+
+def test_auth_file_is_independent_of_extra_sources(tmp_path):
+    with_extra = generate_demo_dataset(tmp_path / "a")
+    auth_only = generate_demo_dataset(tmp_path / "b", DemoConfig(extra_sources=False))
+    assert (tmp_path / "a/raw/auth.txt").read_bytes() == (tmp_path / "b/raw/auth.txt").read_bytes()
+    assert set(with_extra["rows_by_source"]) == {"auth", "proc", "flows", "dns"}
+    assert set(auth_only["rows_by_source"]) == {"auth"}
 
 
 def test_designed_detections_and_hard_negatives(demo):

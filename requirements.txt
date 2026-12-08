@@ -8,3 +8,4 @@ joblib==1.6.0
 threadpoolctl==3.7.0
 PyYAML==6.0.3
 pytest==9.2.0
+streamlit==1.68.0  # dashboard (Milestone 10)

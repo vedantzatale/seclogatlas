@@ -1,4 +1,23 @@
-# Frozen Contracts (schema v1.3.0)
+# Frozen Contracts (schema v1.5.0)
+
+**1.5.0:** added `Timeline`, `TimelineEntry`, `TimelinePhase` and `TimelineRole` (Milestone 8). This change is additive.
+- A `Timeline` is the time-ordered, cross-source story of a case (`case:CASE-…`) or of one entity (`host:C1`, `user:U1@D`).
+- Each entry is a stored event with a one-line summary.
+  - Role `evidence`: the event is cited by at least one detection, and the entry lists those signal IDs and detectors plus an *indicative* attack stage.
+  - Role `context`: same entities, nearby in time, not flagged. Not flagged does not mean benign.
+  - The validator enforces this: evidence must cite signals, context must not.
+- Every entry carries its `RawEventReference`s (file, line, SHA-256 of the line).
+- `phases` gives one span per stage, ordered by first appearance.
+- `truncated` is set when context was capped. Evidence is never dropped.
+- IDs are `TL-` + a hash of subject, window and builder config.
+
+**1.4.0:** added `AlertCase` and `RiskFactor` (Milestone 7). An `AlertCase` holds:
+- the cross-source detections linked through shared users and hosts (possibly via several hops)
+- its sources and anomaly types
+- a risk score with every factor explained
+- the alert decision and the case's `priority_rank` in the alert queue
+
+The risk score is a ranking, not a probability. Case IDs are `CASE-` + a hash of the sorted signal IDs. This change is additive, so no existing model changed.
 
 **1.3.0:** added `CorrelationGroup` and `CorrelationLink` (B2 output). Each link records which shared entity joined a signal to its group and the time gap; every group carries the "co-occurrence is not causation" note.
 
@@ -24,6 +43,7 @@ Every model forbids unknown fields. Changing a contract means: bump `SCHEMA_VERS
 |---|---|---|
 | P1 Data | `NormalizedEvent`, `RawEventReference`, `ParseErrorRecord`, `SourceCoverageRecord` | Provenance-bound IDs; immutable events; malformed rows become `ParseErrorRecord`, never dropped |
 | P2 Detection | `DetectionSignal` | Cites ≥1 valid event ID; rules carry no score; anomaly scores are labelled *uncalibrated*; every signal records config hash, time window and matched features |
+| P2 Detection | `CorrelationGroup`, `AlertCase` | Groups (B2) and cases (risk engine) list every signal they contain and carry the co-occurrence-is-not-causation note; every case risk factor has a plain-language detail |
 | P3 Graph/Hypotheses | `GraphNode`, `GraphEdge`, `IncidentHypothesis`, `EvidenceGap` | Event nodes link to their source record; observed edges need provenance; inferred edges need a reason and producer; hypotheses can only cite their own events |
 | P2 Confidence | `ConfidenceAssessment` | A heuristic score **cannot** carry a probability; a calibrated score needs a calibration version; an abstention needs a reason |
 | P4 Selector | `QuerySpec`, `QueryRequest`, `QueryExecution` | Requests are validated against a finite catalog; predicted impact declares `expected_information_gain` vs `heuristic_proxy`; `ZERO_RESULTS` ≠ `SOURCE_UNAVAILABLE` |

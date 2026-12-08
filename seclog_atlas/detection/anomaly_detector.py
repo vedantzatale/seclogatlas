@@ -14,6 +14,7 @@ more unusual. It is a ranking, NOT a probability of compromise (NFR-05).
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -160,6 +161,31 @@ def set_threshold(detector: AnomalyDetector, threshold: float, meta: Dict[str, A
     return detector
 
 
+def source_threshold_policy(config: DetectionConfig) -> ThresholdConfig:
+    """Threshold policy for the process/flow/DNS models: a stricter quantile when validation has no labels."""
+    return config.threshold.model_copy(update={"quantile": config.anomaly.unlabelled_source_quantile})
+
+
+def rank_scores(scores: np.ndarray, threshold: float) -> np.ndarray:
+    """
+    Map raw scores in (0, 1] monotonically into (0, 1] with the model's threshold at 0.5,
+    so rankings from different per-source models can be merged for PR-AUC. Only for
+    ranking: alert decisions always compare the raw score with the raw threshold.
+    """
+    s = np.clip(np.asarray(scores, dtype=float), 1e-12, 1.0)
+    t = min(max(float(threshold), 1e-12), 1.0 - 1e-12)
+    return s ** (math.log(0.5) / math.log(t))
+
+
+_TITLES = {"event": "Unusual authentication behaviour", "process_event": "Unusual process start",
+           "netflow_event": "Unusual network flow", "dns_event": "Unusual DNS lookup"}
+
+
+def detector_id_for(unit: str) -> str:
+    """'iforest' for the authentication model (unchanged IDs), 'iforest_<source>' for the others."""
+    return "iforest" if unit in ("event", "entity_window") else f"iforest_{unit.removesuffix('_event')}"
+
+
 def explain(detector: AnomalyDetector, x: np.ndarray, top_k: int) -> List[Tuple[str, float, float]]:
     """Top-k (feature, value, robust z) by |z|. Descriptive, not causal."""
     imputed = detector.pipeline.named_steps["impute"].transform(x.reshape(1, -1))[0]
@@ -184,8 +210,9 @@ def anomaly_signals(
             features[name] = None if np.isnan(value) else round(value, 6)
             features[f"{name}__robust_z"] = round(z, 3)
         out.append(build_signal(
-            detector_type=DetectorType.ANOMALY_MODEL, detector_id="iforest", detector_version=detector.model_version,
-            config_hash=config.config_hash, title="Unusual authentication behaviour",
+            detector_type=DetectorType.ANOMALY_MODEL, detector_id=detector_id_for(detector.unit),
+            detector_version=detector.model_version, config_hash=config.config_hash,
+            title=_TITLES.get(detector.unit, "Unusual behaviour"),
             events=[events_by_id[e] for e in table.row_event_ids[i]], severity=config.anomaly.severity,
             score=round(float(scores[i]), 6), threshold=detector.threshold,
             reason=(f"Isolation Forest score {scores[i]:.3f} >= threshold {detector.threshold:.3f} "

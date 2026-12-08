@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     result = ingest_dataset(manifest, manifest.time_anchor_utc or datetime(1970, 1, 1, tzinfo=timezone.utc))
     events, warnings = sanitize_events(result.events)
 
-    table = extract_event_features(events, config)
+    table = extract_event_features(events, config, baseline)
     detector = load_detector(args.model / MODEL_FILE, expected=table)   # SchemaMismatchError if stale
     raw = score(detector, table)
     by_id = {e.event_id: e for e in events}

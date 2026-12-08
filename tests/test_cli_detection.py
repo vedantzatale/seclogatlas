@@ -39,6 +39,21 @@ def test_generate_train_detect_baselines(tmp_path):
         assert (base / name).exists(), name
 
 
+def test_store_mode_reproduces_manifest_mode(tmp_path):
+    """ingest.py --labels then run_baselines.py --store gives the same summary as --manifest."""
+    data = tmp_path / "data"
+    run("scripts/generate_demo_data.py", "--out", str(data))
+    manifest = str(data / "dataset_manifest.json")
+    run("scripts/ingest.py", "--manifest", manifest, "--out", str(tmp_path / "store"), "--labels", "--no-jsonl",
+        "--ingest-time", "2026-01-05T00:00:00Z")
+    run("scripts/run_baselines.py", "--manifest", manifest, "--out", str(tmp_path / "memory"))
+    out = run("scripts/run_baselines.py", "--store", str(tmp_path / "store"), "--out", str(tmp_path / "stream"))
+    assert "peak memory" in out
+    assert (tmp_path / "memory" / "summary.json").read_text() == (tmp_path / "stream" / "summary.json").read_text()
+    assert (tmp_path / "memory" / "predictions.csv").read_text() == (tmp_path / "stream" / "predictions.csv").read_text()
+    assert json.loads((tmp_path / "stream" / "resources.json").read_text())["profile"] == "laptop"
+
+
 def test_run_detection_refuses_a_stale_model(tmp_path):
     data, models = tmp_path / "data", tmp_path / "models"
     run("scripts/generate_demo_data.py", "--out", str(data), "--days", "8")

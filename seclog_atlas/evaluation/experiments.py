@@ -23,13 +23,14 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import sklearn
 
 from seclog_atlas.contracts import (
     SCHEMA_VERSION,
+    AlertCase,
     CorrelationGroup,
     DetectionSignal,
     EvaluationLabel,
@@ -52,12 +53,23 @@ from seclog_atlas.detection import (
     select_threshold,
     set_threshold,
 )
-from seclog_atlas.detection.anomaly_detector import MODEL_VERSION
+from seclog_atlas.detection.anomaly_detector import MODEL_VERSION, rank_scores, source_threshold_policy
+from seclog_atlas.detection.cases import CASES_VERSION, EntityContext, build_cases, risk_rank_score
+from seclog_atlas.detection.signals import sort_signals
+from seclog_atlas.detection.source_features import SOURCE_FEATURE_VERSION, extract_source_features
 from seclog_atlas.detection.correlation import CORRELATOR_VERSION, SEVERITY_RANK
 from seclog_atlas.detection.features import FEATURE_VERSION
 from seclog_atlas.detection.rules import RULES_VERSION
 from seclog_atlas.evaluation.labels import attack_events, load_dataset_labels
-from seclog_atlas.evaluation.metrics import binary_metrics, group_metrics, per_incident_detection
+from seclog_atlas.detection.auth import chronological
+from seclog_atlas.evaluation.metrics import binary_metrics, group_metrics, per_incident_detection, queue_metrics
+from seclog_atlas.evaluation.population import (
+    POPULATION_DESCRIPTION,
+    SOURCE_CODE,
+    in_population,
+    metrics_by_source,
+    population_counts,
+)
 from seclog_atlas.evaluation.splits import Split, chronological_campaign_split
 from seclog_atlas.ingestion import DatasetManifest, IngestionResult, ingest_dataset
 
@@ -81,10 +93,24 @@ def load_dataset(manifest_path: Path | str) -> Tuple[DatasetManifest, IngestionR
 class TrainedModels:
     split: Split
     rule_baseline: RuleBaseline
-    detector: AnomalyDetector
+    detector: AnomalyDetector                     # authentication model
     features: FeatureTable
     validation_rows: int
     sanitize_warnings: List[str]
+    source_detectors: Dict[str, AnomalyDetector] = field(default_factory=dict)   # process / netflow / dns
+    source_features: Dict[str, FeatureTable] = field(default_factory=dict)
+
+
+def fit_source_detector(train: FeatureTable, validation: FeatureTable, attacks: Mapping[str, str],
+                        config: DetectionConfig) -> Optional[AnomalyDetector]:
+    """Fit one per-source model on training rows and pick its threshold on validation; None if either is empty."""
+    positives = {r for r in train.row_ids if r in attacks}
+    if len(train) - len(positives) == 0 or len(validation) == 0:
+        return None
+    detector = fit_detector(train, config, exclude_row_ids=positives)
+    y_val = [1 if r in attacks else 0 for r in validation.row_ids]
+    threshold, meta = select_threshold(score(detector, validation), y_val, source_threshold_policy(config))
+    return set_threshold(detector, threshold, meta)
 
 
 def train_models(
@@ -95,7 +121,7 @@ def train_models(
     split = chronological_campaign_split(clean, attacks, fractions)
     train_ids, val_ids = split.ids("train"), split.ids("validation")
     baseline = fit_rule_baseline([e for e in clean if e.event_id in train_ids], config)
-    table = extract_event_features(clean, config)
+    table = extract_event_features(clean, config, baseline)
     train_table, val_table = table.subset(train_ids), table.subset(val_ids)
     known_positives = {r for r in train_table.row_ids if r in attacks}
     detector = fit_detector(train_table, config, exclude_row_ids=known_positives)
@@ -103,7 +129,16 @@ def train_models(
     y_val = [1 if r in attacks else 0 for r in val_table.row_ids]
     threshold, meta = select_threshold(val_scores, y_val, config.threshold)
     set_threshold(detector, threshold, meta)
-    return TrainedModels(split, baseline, detector, table, len(val_table), warnings)
+    source_tables = extract_source_features(clean, config)
+    source_detectors: Dict[str, AnomalyDetector] = {}
+    for source in config.anomaly.sources:
+        if source in source_tables:
+            t = source_tables[source]
+            fitted = fit_source_detector(t.subset(train_ids), t.subset(val_ids), attacks, config)
+            if fitted is not None:
+                source_detectors[source] = fitted
+    return TrainedModels(split, baseline, detector, table, len(val_table), warnings,
+                         source_detectors=source_detectors, source_features=source_tables)
 
 
 # ---- baselines ----------------------------------------------------------------------
@@ -112,12 +147,13 @@ def train_models(
 class BaselineContext:
     """Everything a baseline may use. Deliberately contains no labels."""
     config: DetectionConfig
-    population: List[str]                         # test auth-decision event IDs, in order
+    population: List[str]                         # test event IDs (population.in_population), canonical order
     events_by_id: Dict[str, NormalizedEvent]
     rule_signals: List[DetectionSignal]           # security rule signals citing >= 1 test event
-    test_scores: Dict[str, float]                 # Isolation Forest raw scores for the population
-    threshold: float
-    anomaly_signals: List[DetectionSignal]        # IF signals for test rows >= threshold
+    anomaly_rank: Dict[str, float]                # per-model score mapped so its threshold is 0.5 (ranking only)
+    anomaly_alert: Set[str]                       # rows whose raw score >= their own model's threshold
+    anomaly_signals: List[DetectionSignal]        # IF signals for those rows (all models)
+    entity_context: EntityContext = field(default_factory=EntityContext)   # hubs/assets from training
 
 
 BaselineOutput = Tuple[Dict[str, int], Dict[str, float], Optional[List[CorrelationGroup]]]
@@ -148,9 +184,10 @@ def _b0(ctx: BaselineContext) -> BaselineOutput:
 
 
 def _b1(ctx: BaselineContext) -> BaselineOutput:
+    # Events no model scores rank 0 and are predicted positive only when a rule cites them.
     sev = _rule_severity(ctx)
-    pred = {e: int(e in sev or ctx.test_scores[e] >= ctx.threshold) for e in ctx.population}
-    scores = {e: ctx.test_scores[e] + (1.0 if e in sev else 0.0) for e in ctx.population}
+    pred = {e: int(e in sev or e in ctx.anomaly_alert) for e in ctx.population}
+    scores = {e: ctx.anomaly_rank.get(e, 0.0) + (1.0 if e in sev else 0.0) for e in ctx.population}
     return pred, scores, None
 
 
@@ -163,9 +200,27 @@ def _b2(ctx: BaselineContext) -> BaselineOutput:
     return pred, scores, groups
 
 
+def _b3(ctx: BaselineContext) -> BaselineOutput:
+    """The full system: cross-source cases + risk engine; events ranked by their case's risk."""
+    cases = build_cases(ctx.rule_signals + ctx.anomaly_signals, ctx.config, ctx.entity_context)
+    threshold = ctx.config.cases.alert_min_risk
+    risk: Dict[str, float] = {}
+    alerted = set()
+    for case in cases:
+        for e in case.event_ids:
+            risk[e] = max(risk.get(e, 0.0), case.risk_score)
+        if case.alert:
+            alerted.update(case.event_ids)
+    _, b1_scores, _ = _b1(ctx)
+    pred = {e: int(e in alerted) for e in ctx.population}
+    scores = {e: risk_rank_score(risk.get(e, 0.0), threshold) + b1_scores[e] / 100 for e in ctx.population}
+    return pred, scores, cases
+
+
 register_baseline("B0", "Rules only", _b0)
 register_baseline("B1", "Rules + Isolation Forest", _b1)
 register_baseline("B2", "Rules + Isolation Forest + time-window correlation", _b2)
+register_baseline("B3", "SecLog Atlas: cross-source cases + risk engine", _b3)
 
 
 # ---- experiment -------------------------------------------------------------------
@@ -187,6 +242,17 @@ class ExperimentResult:
     per_incident: Dict[str, Dict[str, int]]
     data_quality_signals: List[DetectionSignal]
     timings: Dict[str, float] = field(default_factory=dict)
+    sources: List[int] = field(default_factory=list)            # SOURCE_CODE per population row
+    metrics_by_source: Dict[str, Dict[str, Dict]] = field(default_factory=dict)
+    signals: List[DetectionSignal] = field(default_factory=list)   # security detections fed to B2/B3
+
+
+def population_days(population: Sequence[str], by_id: Mapping[str, NormalizedEvent]) -> Optional[float]:
+    """Length of the test population in days (first to last event), for alerts per day."""
+    if not population:
+        return None
+    seconds = (by_id[population[-1]].event_time - by_id[population[0]].event_time).total_seconds()
+    return seconds / 86_400 if seconds > 0 else None
 
 
 def run_experiment(
@@ -205,8 +271,20 @@ def run_experiment(
     by_id = {e.event_id: e for e in clean}
     test_ids = trained.split.ids("test")
     test_table = trained.features.subset(test_ids)
-    population = list(test_table.row_ids)
-    test_scores = score(trained.detector, test_table)
+    excluded = set(config.auth.exclude_actions)
+    ordered = chronological(clean)
+    population = [e.event_id for e in ordered if e.event_id in test_ids and in_population(e, excluded)]
+    sources = [SOURCE_CODE[by_id[e].source_type] for e in population]
+    rank: Dict[str, float] = {}
+    alert: Set[str] = set()
+    model_signals: List[DetectionSignal] = []
+    models = [(trained.detector, test_table)] + [
+        (det, trained.source_features[s].subset(test_ids)) for s, det in trained.source_detectors.items()]
+    for detector, table in models:
+        raw = score(detector, table)
+        rank.update(zip(table.row_ids, (float(r) for r in rank_scores(raw, detector.threshold))))
+        alert.update(r for r, s in zip(table.row_ids, raw) if s >= detector.threshold)
+        model_signals += anomaly_signals(detector, table, raw, by_id, config)
     all_rules = detect_rule_matches(clean, trained.rule_baseline, config)
     rule_signals = [s for s in all_rules
                     if s.category == SignalCategory.SECURITY and any(e in test_ids for e in s.event_ids)]
@@ -214,16 +292,16 @@ def run_experiment(
                     if s.category == SignalCategory.DATA_QUALITY and any(e in test_ids for e in s.event_ids)]
     ctx = BaselineContext(
         config=config, population=population, events_by_id=by_id, rule_signals=rule_signals,
-        test_scores=dict(zip(population, (float(s) for s in test_scores))),
-        threshold=float(trained.detector.threshold),
-        anomaly_signals=anomaly_signals(trained.detector, test_table, test_scores, by_id, config),
+        anomaly_rank=rank, anomaly_alert=alert, anomaly_signals=sort_signals(model_signals),
+        entity_context=EntityContext.from_baseline(trained.rule_baseline, config),
     )
     timings["detect_s"] = round(time.perf_counter() - t1, 3)
 
     y = [1 if e in attacks else 0 for e in population]
     names = list(baselines) if baselines else list(_REGISTRY)
     predictions, scores, metrics, groups, gmetrics = {}, {}, {}, {}, {}
-    attacks_in_test = {e: i for e, i in attacks.items() if e in set(population)}
+    in_test = set(population)
+    attacks_in_test = {e: i for e, i in attacks.items() if e in in_test}
     for name in names:
         t = time.perf_counter()
         pred, sc, grp = _REGISTRY[name][1](ctx)
@@ -231,15 +309,19 @@ def run_experiment(
         metrics[name] = binary_metrics(y, [pred[e] for e in population], [sc[e] for e in population])
         if grp is not None:
             groups[name] = grp
-            gmetrics[name] = group_metrics(grp, attacks_in_test)
+            gmetrics[name] = (queue_metrics(grp, attacks_in_test, population_days(population, by_id))
+                              if grp and isinstance(grp[0], AlertCase) else group_metrics(grp, attacks_in_test))
         timings[f"{name}_s"] = round(time.perf_counter() - t, 3)
 
+    by_source = metrics_by_source(y, sources, {n: [predictions[n][e] for e in population] for n in names},
+                                  {n: [scores[n][e] for e in population] for n in names})
     return ExperimentResult(
         dataset_id=dataset_id, label_completeness=label_completeness, config=config, trained=trained,
         population=population, y=y, attacks_in_test=attacks_in_test, predictions=predictions, scores=scores,
         metrics=metrics, groups=groups, group_metrics=gmetrics,
         per_incident=per_incident_detection(attacks_in_test, predictions),
-        data_quality_signals=data_quality, timings=timings,
+        data_quality_signals=data_quality, timings=timings, sources=sources, metrics_by_source=by_source,
+        signals=sort_signals(ctx.rule_signals + ctx.anomaly_signals),
     )
 
 
@@ -257,14 +339,18 @@ def summary(result: ExperimentResult) -> Dict:
         "harness_version": HARNESS_VERSION,
         "label_completeness": result.label_completeness,
         "label_caveat": caveat,
-        "population": "test-split authentication decisions (LogOff excluded)",
-        "population_rows": len(result.population),
-        "population_positives": int(sum(result.y)),
-        "prevalence": round(sum(result.y) / len(result.y), 6) if result.y else None,
+        "population": POPULATION_DESCRIPTION,
+        "population_rows": len(result.y),
+        "population_positives": int(np.sum(result.y)),
+        "population_by_source": population_counts(result.y, result.sources),
+        "prevalence": round(int(np.sum(result.y)) / len(result.y), 6) if len(result.y) else None,
         "split": trained.split.to_dict(),
         "threshold": {"value": trained.detector.threshold, **trained.detector.threshold_meta},
-        "baselines": registered_baselines(),
+        "source_models": {s: {"threshold": d.threshold, **d.threshold_meta, "train_rows": d.train_rows}
+                          for s, d in sorted(trained.source_detectors.items())},
+        "baselines": {name: desc for name, desc in registered_baselines().items() if name in result.metrics},
         "metrics": result.metrics,
+        "metrics_by_source": result.metrics_by_source,
         "group_metrics": result.group_metrics,
         "per_incident": result.per_incident,
         "data_quality_detections_in_test": len(result.data_quality_signals),
@@ -272,6 +358,19 @@ def summary(result: ExperimentResult) -> Dict:
                 "implementation and are not real-world performance." if result.label_completeness == "complete"
                 else "Anomaly scores are uncalibrated rankings, not probabilities.",
     }
+
+
+def _prediction_rows(result) -> Iterator[list]:
+    """(event, label, incident, pred/score per baseline) for in-memory or streamed results."""
+    names = list(result.predictions)
+    if hasattr(result, "population_ids"):          # streamed: arrays indexed by population position
+        for i, e in enumerate(result.population_ids()):
+            yield [e, int(result.y[i]), result.attacks_in_test.get(e, "")] + \
+                  [v for n in names for v in (int(result.predictions[n][i]), f"{result.scores[n][i]:.6f}")]
+    else:
+        for e, label in zip(result.population, result.y):
+            yield [e, label, result.attacks_in_test.get(e, "")] + \
+                  [v for n in names for v in (result.predictions[n][e], f"{result.scores[n][e]:.6f}")]
 
 
 def export_results(result: ExperimentResult, out_dir: Path | str) -> Dict[str, Path]:
@@ -284,9 +383,7 @@ def export_results(result: ExperimentResult, out_dir: Path | str) -> Dict[str, P
     with pred_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(["event_id", "label", "incident"] + [f"{n}_{k}" for n in names for k in ("pred", "score")])
-        for e, label in zip(result.population, result.y):
-            writer.writerow([e, label, result.attacks_in_test.get(e, "")] +
-                            [v for n in names for v in (result.predictions[n][e], f"{result.scores[n][e]:.6f}")])
+        writer.writerows(_prediction_rows(result))
     paths["predictions"] = pred_path
 
     for name in names:
@@ -299,6 +396,11 @@ def export_results(result: ExperimentResult, out_dir: Path | str) -> Dict[str, P
         path = out / f"groups_{name}.jsonl"
         path.write_text("".join(g.model_dump_json() + "\n" for g in groups), encoding="utf-8")
         paths[f"groups_{name}"] = path
+    # the detections the cases cite, so timelines and the dashboard can attribute evidence
+    signals_path = out / "signals.jsonl"
+    signals_path.write_text("".join(s.model_dump_json() + "\n" for s in sort_signals(result.signals)),
+                            encoding="utf-8")
+    paths["signals"] = signals_path
 
     summary_path = out / "summary.json"
     summary_path.write_text(json.dumps(summary(result), indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -317,7 +419,8 @@ def run_manifest(result: ExperimentResult) -> Dict:
         "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "git_commit": _git_commit(),
         "versions": {"schema": SCHEMA_VERSION, "harness": HARNESS_VERSION, "rules": RULES_VERSION,
-                     "features": FEATURE_VERSION, "model": MODEL_VERSION, "correlation": CORRELATOR_VERSION,
+                     "features": FEATURE_VERSION, "source_features": SOURCE_FEATURE_VERSION,
+                     "model": MODEL_VERSION, "correlation": CORRELATOR_VERSION, "cases": CASES_VERSION,
                      "config": cfg.version, "python": platform.python_version(),
                      "scikit_learn": sklearn.__version__, "numpy": np.__version__},
         "config_hash": cfg.config_hash,
@@ -326,6 +429,7 @@ def run_manifest(result: ExperimentResult) -> Dict:
         "split": result.trained.split.to_dict(),
         "sanitize_warnings": result.trained.sanitize_warnings,
         "timings_s": result.timings,
+        "resources": getattr(result, "resources", {}),
     }
 
 

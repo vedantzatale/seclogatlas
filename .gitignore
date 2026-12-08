@@ -7,6 +7,7 @@ __pycache__/
 
 # Real datasets and generated artifacts stay out of Git; fixtures are committed (NFR-12).
 data/lanl/
+data/cic-ids2017/
 data/raw/
 data/processed/
 outputs/
@@ -15,3 +16,5 @@ experiments/results/
 *.sqlite
 *.db
 data/demo/
+
+.claude/settings.local.json
