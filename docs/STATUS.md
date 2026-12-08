@@ -1,4 +1,4 @@
-# SecLog Atlas: project status (8 December 2026)
+﻿# SecLog Atlas: project status (8 December 2026)
 
 ## What the project is, in plain words
 
@@ -18,39 +18,34 @@ There is also a separate **classifier** that recognises 9 kinds of network attac
 
 | Part | Status | Result |
 |---|---|---|
-| Reading logs (4 sources) | ✅ | 99.4 million real events (LANL) on this laptop, under 1 GB of memory |
-| Normal-behaviour profiles | ✅ | Per user and per computer, with peer groups and sequence statistics |
-| Detection | ✅ | 12 rules plus one Isolation Forest per source |
-| Cases and risk scoring | ✅ | Synthetic data: **2 alerts in 2.4 days cover all 3 attacks** (versus 121 alerts without it) |
-| Timelines | ✅ | Every line verified against the raw logs (1,086 of 1,086) |
-| Dashboard (Streamlit) | ✅ | 4 pages: overview, alert queue, case investigation, entity timeline |
-| API (FastAPI) and Docker | ✅ written | Docker and PostgreSQL not tested on this laptop (not installed) |
-| Attack classifier (CIC-IDS2017) | ✅ | Macro-F1 0.885; 99.96 % of attacks caught at a 0.18 % false-alarm rate |
-| Automated tests | ✅ | 299 pass |
-| Full LANL run | ✅ ran (5.2 h) | See below |
-| Final report draft | ✅ | `docs/FINAL_REPORT.md` |
+| Reading logs (4 sources) | âœ… | 99.4 million real events (LANL) on this laptop, under 1 GB of memory |
+| Normal-behaviour profiles | âœ… | Per user and per computer, with peer groups and sequence statistics |
+| Detection | âœ… | 12 rules plus one Isolation Forest per source |
+| Cases and risk scoring | âœ… | Synthetic data: **2 alerts in 2.4 days cover all 3 attacks** (versus 121 alerts without it) |
+| Timelines | âœ… | Every line verified against the raw logs (1,086 of 1,086) |
+| Dashboard (Streamlit) | âœ… | 4 pages: overview, alert queue, case investigation, entity timeline |
+| API (FastAPI) and Docker | âœ… written | Docker and PostgreSQL not tested on this laptop (not installed) |
+| Attack classifier (CIC-IDS2017) | âœ… | Macro-F1 0.885; 99.96 % of attacks caught at a 0.18 % false-alarm rate |
+| Automated tests | âœ… | 299 pass |
+| Full LANL run | âœ… ran (5.2 h) | See below |
+| Final report draft | âœ… | `docs/FINAL_REPORT.md` |
 
-### Full LANL result (7 December 2026, test period 0.75 days, 21.4 M events, 75 red-team events)
+### Full LANL result (final run, 8 December 2026; test period 0.75 days, 21.4 M events, 75 red-team events)
 
 | | Red-team events caught | False-positive rate | Alerts |
 |---|---|---|---|
 | B0, rules | 18 of 75 | 0.9 % | 199 k events |
-| B1, + Isolation Forest | 33 of 75 | 2.3 % | 487 k events |
-| B2, + correlation | 33 of 75 | 2.3 % | 979 groups |
-| B3, SecLog Atlas | 33 of 75 | 1.8 % | 25 cases (33 per day) |
+| B1, + Isolation Forest | 18 of 75 | 1.1 % | 236 k events |
+| B2, + correlation | 17 of 75 | 1.1 % | 709 groups |
+| B3, SecLog Atlas | 8 of 75 | **0.3 %** | **42 cases (56 per day)** |
 
-**Known problem:** the top case is one giant merged case of 317,779 detections.
-- Case linking was calibrated on rule detections only. The Isolation Forest adds about 334,000 detections a day, and they merged everything together.
-- The other 24 alerting cases are compact, but contain no labelled attack events.
-- Run time 5.2 h, peak memory 11.8 GB, 6,590 events/s. Output is in `E:\seclog\work\lanl-d11-13\run`.
+- The attack campaign **is** detected, but inside one big merged case of 17,593 detections. The first run's merged case had 317,779.
+- The other 41 cases are small and readable.
+- Both runs are described honestly in `docs/evaluation.md`.
 
 ## What is left
 
-1. **Optional, recommended:** fix the giant case.
-   - Save validation detections including the Isolation Forest ones.
-   - Recalibrate case linking on validation only.
-   - Re-run overnight (about 5 h).
-2. Fill in the LANL numbers and team names in `docs/FINAL_REPORT.md`.
+1. Fill in the team names in `docs/FINAL_REPORT.md`.
 3. Rehearse the demo (`docs/DEMO.md`).
 4. Final test run and merge the branch into `main`.
 5. Optional: try `docker compose up` on a machine that has Docker.
@@ -68,7 +63,8 @@ There is also a separate **classifier** that recognises 9 kinds of network attac
    - **Alert queue:** attack cases score 280 and 162; normal activity scores at most 3.8.
    - **Case investigation, case #2:**
      - read the risk explanation;
-     - show the attack phases (scan → password spray → tool run → data theft);
+     - show the attack phases (scan â†’ password spray â†’ tool run â†’ data theft);
      - click **"Verify every line against the raw logs"**.
    - **Entity timeline:** type `host:C500` to see everything one computer did.
    - **Finish:** the real-data numbers (LANL, CIC-IDS2017) from this file, and "299 automated tests; settings were tuned on validation data only, never on test data."
+

@@ -306,3 +306,40 @@ How to read these numbers:
 - **Infiltration (36 flows in the whole dataset) and Heartbleed (11) are too rare** for reliable per-class figures. With 7 and 2 test flows, a single flow moves recall by 14–50 points.
 - **The split is stratified and random,** so every attack family appears in training. This measures *recognition of known attack families*. The unsupervised detectors on LANL answer the other question: *novel* behaviour without labels.
 - **Resources:** load 63 s; training 48 s (unweighted) and 148 s (weighted); peak memory 6.9 GB for 2.5 M rows.
+
+## Milestone 11: LANL days 11–13, full runs (real data, partial labels)
+
+**Data:**
+- Window: 99,396,481 events; split by event count into train 47.5 M, validation 22.1 M and test 29.8 M.
+- Test population: 21,429,492 events (auth 9.5 M, process 5.7 M, flows 6.1 M, DNS 63 k).
+- Labelled positives in test: **75 red-team authentication events** in 2 campaigns (prevalence 0.0003 %).
+- Labels cover auth only. Unlabelled events count as negatives, so **precision is a lower bound**.
+
+**Two runs.**
+- **Run 1:** the configuration calibrated on validation rule detections.
+- **Run 2:** after run 1 revealed a giant merged case, two structural changes:
+  - model detections no longer link cases;
+  - the auth Isolation Forest threshold uses the 99.9 % quantile, because validation max-F1 was 0.0002 and the labels cannot set it.
+
+  These changes were made after seeing run 1's test output, which is disclosed here. No value was fitted to test metrics.
+
+| | Run 1: red-team caught | Run 1: FPR | Run 2: red-team caught | Run 2: FPR | Run 2: alerts |
+|---|---|---|---|---|---|
+| B0 rules | 18/75 | 0.9 % | 18/75 | 0.9 % | 199 k events |
+| B1 + Isolation Forest | 33/75 | 2.3 % | 18/75 | 1.1 % | 236 k events |
+| B2 + time-window correlation | 33/75 | 2.3 % | 17/75 | 1.1 % | 709 groups |
+| B3 SecLog Atlas | 33/75 | 1.8 % | 8/75 | **0.3 %** | **42 cases (56/day)** |
+
+| Alert queue (B3) | Run 1 | Run 2 |
+|---|---|---|
+| Alerting cases | 25 (33/day) | 42 (56/day) |
+| Largest case (detections) | 317,779 | 17,593 |
+| Alerting cases with red-team events | 1, the merged case | 1, the merged case |
+| Resources | 5.2 h, 11.8 GB peak, 6,590 events/s | 5.1 h, 11.6 GB peak, 6,901 events/s |
+
+**Reading:**
+- **The red-team campaign is detected** (incident recall 1.0 in both runs), but only inside one large merged case ranked first. The rule-based case linking still chains activity across shared hosts on a busy real network. Run 2 shrank that case 18× but did not remove it.
+- **B3 cuts the false-positive rate** to 0.3 %, versus 0.9–1.1 % for the per-event baselines. That is 69,533 alerted events reduced to 42 cases a day.
+- The other 41 alerting cases are compact (24–80 detections, 2–3 sources, 4–7 detectors) and contain no *labelled* attacks. With auth-only labels, whether any are real cannot be measured.
+- Lower event recall in run 2 (B1 33 → 18) is the cost of the stricter auth threshold: 487 k alerted events fell to 236 k.
+- **What would fix the merging:** splitting large cases by graph density, or limiting how many distinct hosts a case may absorb per hour. This is future work and was not tried on test data.

@@ -480,3 +480,19 @@ Tests: `test_lanl_linking_options`; the full suite has 299 passed and 2 skipped.
 - B3: 25 alerting cases (33.45 per day).
 
 **Found:** the rank-1 B3 case is one merged case of 317,779 detections, and it is the only alerting case containing red-team events. Case linking had been calibrated on validation *rule* detections only. The Isolation Forest adds about 334,000 test detections, which link the network together. The run saved only test-period signals, so recalibrating requires validation signals that include the Isolation Forest ones, and a re-run. This is not tuned on test. See `docs/STATUS.md`.
+
+## Milestone 11 (run 2): LANL re-run after structural fixes (2026-12-08)
+
+**Changes after run 1** (commit 97073ab):
+- `cases.anomaly_links: false`: model detections join an open case but never link or merge cases.
+- LANL auth threshold: 99.9 % quantile, because validation max-F1 was 0.0002.
+
+**Result:**
+- The run took 5.1 h, with peak memory 11.6 GB.
+- Red-team events caught: B0 18/75, B1 18/75, B3 8/75.
+- False-positive rate: B1 1.1 %, B3 0.3 %.
+- B3 raised 42 alerting cases (56 per day).
+- The merged case shrank from 317,779 to 17,593 detections. It still ranks first and still contains the red-team events.
+- The dashboard's LANL view (`run_demo.ps1 -Lanl`) now uses run 2's bundle (`scripts/export_cases.py`). Cases with more than 2,000 detections are left out.
+
+**Stopped here:** a further fix (case splitting by graph density) is listed as future work. A third test run would mean tuning on test data.

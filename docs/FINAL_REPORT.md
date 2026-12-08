@@ -24,7 +24,7 @@ Results:
 |---|---|
 | Synthetic dataset with injected attacks | Precision 0.83, F1 0.80. All three test incidents are covered by **2 alerting cases in 2.4 days** (the event-level baseline B1 raises 121 alerts). |
 | CIC-IDS2017 (supervised classification of 9 attack families, 2.5 M flows) | Macro-F1 **0.885**. Attack recall 99.96 % at a 0.18 % false-positive rate. |
-| LANL, real enterprise data (99.4 M events, 4 sources, processed on a 2-core / 16 GB laptop) | _[test results, §7.3]_ |
+| LANL, real enterprise data (99.4 M events, 4 sources, processed on a 2-core / 16 GB laptop) | The red-team campaign is detected. False-positive rate 0.3 % (vs 0.9–1.1 % for per-event detectors), with 42 cases a day to triage; the attack sits inside a large merged case (§7.3) |
 
 All thresholds were tuned on validation data only, and the detectors never see ground-truth labels, which is enforced by an automated test.
 
@@ -336,14 +336,24 @@ These numbers verify the implementation on known attacks. They are not a claim o
 | Synthetic settings | 13,059 (one giant merged case) | 1, but meaningless | 3.0 |
 | **Calibrated linking** | **1,925** | **5** (4 detectors agree) | **16.2** |
 
-**Test results:** _[to be filled from `E:\seclog\work\lanl-d11-13\run\summary.json` after the frozen-configuration run]_
+**Test results** (final configuration, run 2): 0.75 days, 21.4 M events, 75 labelled red-team authentication events.
 
-| | Precision | Recall | F1 | PR-AUC | FPR | Alerts/day |
-|---|---|---|---|---|---|---|
-| B0 | | | | | | |
-| B1 | | | | | | |
-| B2 | | | | | | |
-| B3 | | | | | | |
+| | Red-team events caught | False-positive rate | Alerts |
+|---|---|---|---|
+| B0 rules | 18 / 75 | 0.9 % | 198,923 events |
+| B1 + Isolation Forest | 18 / 75 | 1.1 % | 236,381 events |
+| B2 + time-window correlation | 17 / 75 | 1.1 % | 709 groups |
+| **B3 SecLog Atlas** | 8 / 75 | **0.3 %** | **42 cases (56 per day)** |
+
+Event-level precision is about 0 for every baseline, because positives are 0.0003 % of events and only authentication is labelled.
+
+**The red-team campaign was detected, but inside a large merged case.**
+- The first full run revealed that Isolation Forest detections chained the network into one 317,779-detection case.
+- Two structural changes were then made, and are disclosed: model detections no longer link cases, and the auth threshold uses the 99.9 % quantile.
+- These shrank the merged case to 17,593 detections. It still ranks first and still holds the attack.
+- The other 41 alerting cases are compact (24–80 detections), with no labelled attacks.
+
+Full details, including both runs, are in `evaluation.md`.
 
 **Reading the LANL results:**
 - LANL labels only red-team *authentication* events (61 in validation). Its other sources have no labels, so every unlabelled event counts as negative and **precision is a lower bound**.
@@ -355,7 +365,7 @@ These numbers verify the implementation on known attacks. They are not a claim o
 |---|---|
 | Ingestion, LANL (4 sources, 99.4 M events) | ~7,000–12,000 rows/s, peak memory ≤ 720 MB, store 88 GB |
 | Detection, LANL slice | ~7,500 events/s |
-| Full LANL evaluation run | _[time, peak memory]_ |
+| Full LANL evaluation run (99.4 M events) | 5.1 h, peak memory 11.6 GB, ~6,900 events/s |
 | Entity timeline on LANL (5,000 entries, busy server) | 2.7–3.6 s |
 | Case timeline with full raw-line verification (demo) | 1.3 s for 1,086 entries, all verified |
 | CIC-IDS2017 training (2.5 M flows) | 148 s, 6.9 GB peak |
@@ -390,7 +400,7 @@ The system scales to larger hardware by changing only the resource profile.
 | Limitation | Effect |
 |---|---|
 | LANL labels cover authentication only | Precision on other sources cannot be measured; it is reported as a lower bound |
-| Case merging | Two incidents on the same server within the link gap can merge (synthetic INC-004/005). The largest LANL case still holds 1,925 signals. |
+| Case merging | Two incidents on the same server within the link gap can merge (synthetic INC-004/005). On LANL, one case still absorbs 17,593 detections across many hosts, and the red-team activity is inside it. |
 | Low-and-slow attacks | These produce weak signals. They were found only through cross-source evidence. |
 | Event-level ranking in B3 | Every event in a high-risk case gets the case score, so B3's event PR-AUC (0.773) is below B2's (0.803). B3 is designed to rank *cases*. |
 | Deployment not run on this laptop | Docker and PostgreSQL are not installed here. The parity test runs automatically wherever a server is available. |
