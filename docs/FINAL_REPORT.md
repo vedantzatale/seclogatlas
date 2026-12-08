@@ -1,7 +1,7 @@
-# SecLog Atlas: Cybersecurity Log Intelligence and Behavioural Anomaly Platform
+﻿# SecLog Atlas: Cybersecurity Log Intelligence and Behavioural Anomaly Platform
 
 **Final project report.** Industry-sponsored project (Fujitsu), VIT Pune.
-Team: _[names]_ · Guide: _[name]_ · Industry mentor: _[name]_ · December 2026
+Team: _[names]_ Â· Guide: _[name]_ Â· Industry mentor: _[name]_ Â· December 2026
 
 ---
 
@@ -24,7 +24,7 @@ Results:
 |---|---|
 | Synthetic dataset with injected attacks | Precision 0.83, F1 0.80. All three test incidents are covered by **2 alerting cases in 2.4 days** (the event-level baseline B1 raises 121 alerts). |
 | CIC-IDS2017 (supervised classification of 9 attack families, 2.5 M flows) | Macro-F1 **0.885**. Attack recall 99.96 % at a 0.18 % false-positive rate. |
-| LANL, real enterprise data (99.4 M events, 4 sources, processed on a 2-core / 16 GB laptop) | The red-team campaign is detected. False-positive rate 0.3 % (vs 0.9–1.1 % for per-event detectors), with 42 cases a day to triage; the attack sits inside a large merged case (§7.3) |
+| LANL, real enterprise data (99.4 M events, 4 sources, processed on a 2-core / 16 GB laptop) | The red-team campaign is detected. False-positive rate 0.3 % (vs 0.9â€“1.1 % for per-event detectors), with 42 cases a day to triage; the attack sits inside a large merged case (Â§7.3) |
 
 All thresholds were tuned on validation data only, and the detectors never see ground-truth labels, which is enforced by an automated test.
 
@@ -43,18 +43,18 @@ A security operations centre faces three practical problems:
 
 | # | Objective | Where it is met |
 |---|---|---|
-| O1 | Ingest at least three log sources into a common schema | §4.1: four sources (auth, process, flows, DNS) |
-| O2 | Build user and device behavioural baselines | §4.2 |
-| O3 | Detect at least five anomaly types | §4.3: failed login, unusual access, volume, unusual process, DNS reconnaissance |
-| O4 | Correlate events across sources and prioritise alerts with a risk engine | §4.4 |
-| O5 | Reconstruct attack timelines | §4.5 |
-| O6 | Provide an investigation and alert dashboard | §5.2 |
-| O7 | Use AI: anomaly detection, clustering, sequence statistics, classification | §4.2, §4.3, §6 |
-| O8 | Architecture: parser → store → features → models → risk engine → dashboard, with PostgreSQL, FastAPI and Docker | §3, §5 |
+| O1 | Ingest at least three log sources into a common schema | Â§4.1: four sources (auth, process, flows, DNS) |
+| O2 | Build user and device behavioural baselines | Â§4.2 |
+| O3 | Detect at least five anomaly types | Â§4.3: failed login, unusual access, volume, unusual process, DNS reconnaissance |
+| O4 | Correlate events across sources and prioritise alerts with a risk engine | Â§4.4 |
+| O5 | Reconstruct attack timelines | Â§4.5 |
+| O6 | Provide an investigation and alert dashboard | Â§5.2 |
+| O7 | Use AI: anomaly detection, clustering, sequence statistics, classification | Â§4.2, Â§4.3, Â§6 |
+| O8 | Architecture: parser â†’ store â†’ features â†’ models â†’ risk engine â†’ dashboard, with PostgreSQL, FastAPI and Docker | Â§3, Â§5 |
 
 ### 1.3 Scope
 
-The project builds everything in the brief and measures it on real data. The brief's optional enhancements (threat-intelligence enrichment, LLM summaries, attack graphs) are future work (§9).
+The project builds everything in the brief and measures it on real data. The brief's optional enhancements (threat-intelligence enrichment, LLM summaries, attack graphs) are future work (Â§9).
 
 ---
 
@@ -62,8 +62,8 @@ The project builds everything in the brief and measures it on real data. The bri
 
 | Dataset | Type | Size used | Labels | Purpose |
 |---|---|---|---|---|
-| **LANL** "Comprehensive, Multi-Source Cyber-Security Events" (Los Alamos National Laboratory) | Real enterprise logs, 58 days, ~1.6 billion events | Days 11–13: **99.4 M events** (54.7 M auth plus process, flows and DNS), 88 GB store | Red-team authentication events only (290 in the window, 288 matched) | Real-scale unsupervised detection |
-| **CIC-IDS2017** (Canadian Institute for Cybersecurity) | Labelled network flows, 78 features | 2.83 M rows read, 2.50 M used | Every flow labelled, 15 labels → 9 families | Supervised classification and class imbalance |
+| **LANL** "Comprehensive, Multi-Source Cyber-Security Events" (Los Alamos National Laboratory) | Real enterprise logs, 58 days, ~1.6 billion events | Days 11â€“13: **99.4 M events** (54.7 M auth plus process, flows and DNS), 88 GB store | Red-team authentication events only (290 in the window, 288 matched) | Real-scale unsupervised detection |
+| **CIC-IDS2017** (Canadian Institute for Cybersecurity) | Labelled network flows, 78 features | 2.83 M rows read, 2.50 M used | Every flow labelled, 15 labels â†’ 9 families | Supervised classification and class imbalance |
 | **Synthetic demo** (`seclog_atlas/synthetic/demo.py`, seed 7) | Generated logs in the LANL format, 4 sources, 10 days | 12,705 auth rows plus process, flow and DNS | 6 injected incidents with full ground truth | End-to-end correctness and the demo |
 
 **Data hygiene:**
@@ -77,18 +77,18 @@ The project builds everything in the brief and measures it on real data. The bri
 
 ```
  raw logs (.txt / .gz)                                           analyst
-        │                                                           ▲
-        ▼                                                           │
- ┌─────────────┐   ┌──────────────────┐   ┌────────────────────┐   ┌──────────────────────┐
- │ Parsers +   │──▶│ Event store      │──▶│ Features +         │──▶│ Correlation +        │
- │ normaliser  │   │ SQLite (laptop)  │   │ baselines          │   │ risk engine (cases)  │
- │ (streaming) │   │ PostgreSQL (team)│   │ rules R001–R012    │   └─────────┬────────────┘
- └─────────────┘   └──────────────────┘   │ Isolation Forest   │             │
-   quality report        ▲                │ per source         │   ┌─────────▼────────────┐
-                         │                └────────────────────┘   │ Timeline builder +   │
-                         └──── raw-line provenance (SHA-256) ───────│ provenance check     │
-                                                                   └─────────┬────────────┘
-                                                        FastAPI service ◀────┴────▶ Streamlit dashboard
+        â”‚                                                           â–²
+        â–¼                                                           â”‚
+ â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”   â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”   â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”   â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+ â”‚ Parsers +   â”‚â”€â”€â–¶â”‚ Event store      â”‚â”€â”€â–¶â”‚ Features +         â”‚â”€â”€â–¶â”‚ Correlation +        â”‚
+ â”‚ normaliser  â”‚   â”‚ SQLite (laptop)  â”‚   â”‚ baselines          â”‚   â”‚ risk engine (cases)  â”‚
+ â”‚ (streaming) â”‚   â”‚ PostgreSQL (team)â”‚   â”‚ rules R001â€“R012    â”‚   â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+ â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜   â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜   â”‚ Isolation Forest   â”‚             â”‚
+   quality report        â–²                â”‚ per source         â”‚   â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                         â”‚                â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜   â”‚ Timeline builder +   â”‚
+                         â””â”€â”€â”€â”€ raw-line provenance (SHA-256) â”€â”€â”€â”€â”€â”€â”€â”‚ provenance check     â”‚
+                                                                   â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                                                        FastAPI service â—€â”€â”€â”€â”€â”´â”€â”€â”€â”€â–¶ Streamlit dashboard
 ```
 
 ### 3.1 Key design decisions
@@ -134,9 +134,9 @@ Each source has a parser that maps its format into `NormalizedEvent`. Fields inc
 Nothing is dropped silently.
 
 **Performance engineering on real data:**
-- A first in-memory design needed about 70 GB for one LANL day. It was replaced by streaming ingestion, which uses 2.8× less disk and runs 2.8× faster.
+- A first in-memory design needed about 70 GB for one LANL day. It was replaced by streaming ingestion, which uses 2.8Ã— less disk and runs 2.8Ã— faster.
 - At 17 GB, insert speed collapsed to 1,345 rows/s because random-hash primary keys were being updated on every insert. These indexes are now built once after a bulk load (store format `store-3`).
-- Result: **~7,000–12,000 rows/s at ≤ 720 MB peak memory** on the laptop.
+- Result: **~7,000â€“12,000 rows/s at â‰¤ 720 MB peak memory** on the laptop.
 
 ### 4.2 Behavioural baselines (clustering and sequence statistics)
 
@@ -146,9 +146,9 @@ Fitted on the training period only and persisted:
 |---|---|
 | Per-user | Hosts used, typical volume, failure history |
 | Per-host (device) | Processes seen, flow destinations and ports, DNS names, typical byte volumes |
-| Peer groups | k-means on TF-IDF-weighted user × host access vectors: "is this destination normal for people like this user?" |
+| Peer groups | k-means on TF-IDF-weighted user Ã— host access vectors: "is this destination normal for people like this user?" |
 | Sequence model | Smoothed Markov model of each user's destination-to-destination hops; counts kept in a fixed-memory count-min sketch |
-| Hubs and critical assets | Hosts used by many users (hubs never link cases); hosts used by ≥ 10 users count as critical |
+| Hubs and critical assets | Hosts used by many users (hubs never link cases); hosts used by â‰¥ 10 users count as critical |
 
 ### 4.3 Detection
 
@@ -174,17 +174,17 @@ The full system is called **B3** in the evaluation.
 
 **Case building:**
 - Security detections from all sources and detectors join a **case** when they share a non-hub user or host within the link gap.
-- Cases that a new detection connects are merged, so an attacker → victim → further-servers chain stays one case.
+- Cases that a new detection connects are merged, so an attacker â†’ victim â†’ further-servers chain stays one case.
 - A case never spans more than 24 h.
 
-**Risk = evidence × diversity × context**, a ranking score with a written explanation for every factor:
+**Risk = evidence Ã— diversity Ã— context**, a ranking score with a written explanation for every factor:
 - **Evidence:** the strongest detection per detector, with repeats discounted.
 - **Diversity:** +0.5 per extra anomaly type, +0.25 per extra telemetry source.
-- **Context:** ×1.5 if a critical asset is involved, ×1.5 if a device never seen in training is involved.
+- **Context:** Ã—1.5 if a critical asset is involved, Ã—1.5 if a device never seen in training is involved.
 
 Cases above the alert threshold form the **alert queue**, sorted by risk.
 
-**Calibration on real data** (validation only, §7.3):
+**Calibration on real data** (validation only, Â§7.3):
 - Problem: on LANL, chains of "new destination host" detections joined 13,059 signals into a single case.
 - Three linking options fixed this:
   - machine accounts do not link cases;
@@ -196,7 +196,7 @@ Cases above the alert threshold form the **alert queue**, sorted by risk.
 
 For a case or an entity, the builder produces a chronological timeline:
 - **Evidence** entries: events cited by detections.
-- **Context** entries: other events by the same entities within ±15 min, capped at 200 per entity and 1,000 in total.
+- **Context** entries: other events by the same entities within Â±15 min, capped at 200 per entity and 1,000 in total.
 
 Each evidence entry is assigned a kill-chain stage: discovery, credential access, lateral movement, execution, exfiltration or unusual network activity. The timeline is summarised as one phase per stage.
 
@@ -215,7 +215,7 @@ Each evidence entry is assigned a kill-chain stage: discovery, credential access
 | `storage/` | SQLite and PostgreSQL event stores, entity range queries |
 | `detection/` | Configuration, rules, features, baselines, Isolation Forest, correlation, cases and risk |
 | `timeline/` | Timeline builder and provenance verification |
-| `evaluation/` | Splits, populations, metrics, baselines B0–B3, streaming experiments |
+| `evaluation/` | Splits, populations, metrics, baselines B0â€“B3, streaming experiments |
 | `classification/` | CIC-IDS2017 loader and classifier |
 | `api/`, `dashboard/` | FastAPI service, Streamlit application |
 | `scripts/` | Command-line tools: ingest, run baselines, rule report, calibrate, timeline, train classifier, load PostgreSQL, run demo |
@@ -224,7 +224,7 @@ Each evidence entry is assigned a kill-chain stage: discovery, credential access
 
 | Page | What it shows |
 |---|---|
-| Overview | Headline metrics and the B0 → B3 comparison |
+| Overview | Headline metrics and the B0 â†’ B3 comparison |
 | Alert queue | Cases ranked by risk, with their sources, anomaly types and detectors |
 | Case investigation | The risk explanation, attack phases, a timeline with evidence highlighted, and a button that verifies every line against the raw logs |
 | Entity timeline | Everything one host or user did in a time window, with flagged events highlighted |
@@ -277,7 +277,7 @@ The image runs as a non-root user, and ports are bound to 127.0.0.1.
 |---|---|---|
 | Macro-F1 | 0.728 | **0.885** |
 | Recall: bot / infiltration / Heartbleed | 0.73 / 0.00 / 0.00 | 0.97 / 0.43 / 1.00 |
-| Attack vs benign: precision / recall / FPR | — | 0.991 / **0.9996** / **0.0018** |
+| Attack vs benign: precision / recall / FPR | â€” | 0.991 / **0.9996** / **0.0018** |
 
 **Reading:**
 - Class weighting is what makes the rare families detectable. Its cost is precision on Bot (0.65).
@@ -308,7 +308,7 @@ All outputs are byte-identical across reruns (tested).
 
 ### 7.2 Synthetic dataset (implementation check)
 
-Test period: 2.4 days, 6,598 events, 111 attack events in 3 incidents (brute force → lateral movement, low-and-slow guessing, password spray).
+Test period: 2.4 days, 6,598 events, 111 attack events in 3 incidents (brute force â†’ lateral movement, low-and-slow guessing, password spray).
 
 | | Precision | Recall | F1 | PR-AUC | Units to triage |
 |---|---|---|---|---|---|
@@ -331,7 +331,7 @@ These numbers verify the implementation on known attacks. They are not a claim o
 
 **Calibration (validation, 0.68 days, 24,543 security detections):**
 
-| Setting | Largest case (signals) | Best attack case rank | Alerts/day (risk ≥ 48) |
+| Setting | Largest case (signals) | Best attack case rank | Alerts/day (risk â‰¥ 48) |
 |---|---|---|---|
 | Synthetic settings | 13,059 (one giant merged case) | 1, but meaningless | 3.0 |
 | **Calibrated linking** | **1,925** | **5** (4 detectors agree) | **16.2** |
@@ -351,7 +351,7 @@ Event-level precision is about 0 for every baseline, because positives are 0.000
 - The first full run revealed that Isolation Forest detections chained the network into one 317,779-detection case.
 - Two structural changes were then made, and are disclosed: model detections no longer link cases, and the auth threshold uses the 99.9 % quantile.
 - These shrank the merged case to 17,593 detections. It still ranks first and still holds the attack.
-- The other 41 alerting cases are compact (24–80 detections), with no labelled attacks.
+- The other 41 alerting cases are compact (24â€“80 detections), with no labelled attacks.
 
 Full details, including both runs, are in `evaluation.md`.
 
@@ -363,10 +363,10 @@ Full details, including both runs, are in `evaluation.md`.
 
 | Task | Result |
 |---|---|
-| Ingestion, LANL (4 sources, 99.4 M events) | ~7,000–12,000 rows/s, peak memory ≤ 720 MB, store 88 GB |
+| Ingestion, LANL (4 sources, 99.4 M events) | ~7,000â€“12,000 rows/s, peak memory â‰¤ 720 MB, store 88 GB |
 | Detection, LANL slice | ~7,500 events/s |
 | Full LANL evaluation run (99.4 M events) | 5.1 h, peak memory 11.6 GB, ~6,900 events/s |
-| Entity timeline on LANL (5,000 entries, busy server) | 2.7–3.6 s |
+| Entity timeline on LANL (5,000 entries, busy server) | 2.7â€“3.6 s |
 | Case timeline with full raw-line verification (demo) | 1.3 s for 1,086 entries, all verified |
 | CIC-IDS2017 training (2.5 M flows) | 148 s, 6.9 GB peak |
 | Synthetic end-to-end demo build | ~15 s |
@@ -377,7 +377,7 @@ The system scales to larger hardware by changing only the resource profile.
 
 ## 8. Testing and quality assurance
 
-**Automated tests:** 299 pass and 2 are skipped (the PostgreSQL parity test, which needs a server). They cover parsers, rules, features, splits, metrics, cases, timelines, API, dashboard data and the classifier.
+**Automated tests:** 304 pass and 2 are skipped (the PostgreSQL parity test, which needs a server). They cover parsers, rules, features, splits, metrics, cases, timelines, API, dashboard data and the classifier.
 
 **Notable tests:**
 - **Label isolation:** the online packages (contracts, ingestion, detection, timeline, api, dashboard) cannot import ground-truth labels.
@@ -461,3 +461,4 @@ python -m pytest -q
 | `docs/contracts.md` | Data contracts |
 | `docs/ROADMAP.md` | Traceability from the brief to milestones |
 | `docs/DEMO.md` | The 10-minute demonstration script |
+

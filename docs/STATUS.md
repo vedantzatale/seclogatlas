@@ -26,7 +26,7 @@ There is also a separate **classifier** that recognises 9 kinds of network attac
 | Dashboard (Streamlit) | âœ… | 4 pages: overview, alert queue, case investigation, entity timeline |
 | API (FastAPI) and Docker | âœ… written | Docker and PostgreSQL not tested on this laptop (not installed) |
 | Attack classifier (CIC-IDS2017) | âœ… | Macro-F1 0.885; 99.96 % of attacks caught at a 0.18 % false-alarm rate |
-| Automated tests | âœ… | 299 pass |
+| Automated tests | âœ… | 304 pass |
 | Full LANL run | âœ… ran (5.2 h) | See below |
 | Final report draft | âœ… | `docs/FINAL_REPORT.md` |
 
@@ -45,10 +45,9 @@ There is also a separate **classifier** that recognises 9 kinds of network attac
 
 ## What is left
 
-1. Fill in the team names in `docs/FINAL_REPORT.md`.
-3. Rehearse the demo (`docs/DEMO.md`).
-4. Final test run and merge the branch into `main`.
-5. Optional: try `docker compose up` on a machine that has Docker.
+1. Fill in the team, guide and mentor names in `docs/FINAL_REPORT.md`.
+2. Rehearse the demo (`docs/DEMO.md`): the demo dashboard on port 8501 and the LANL dashboard on port 8502.
+3. Optional: try `docker compose up` on a machine that has Docker.
 
 ## How to give the live demo
 
@@ -67,4 +66,5 @@ There is also a separate **classifier** that recognises 9 kinds of network attac
      - click **"Verify every line against the raw logs"**.
    - **Entity timeline:** type `host:C500` to see everything one computer did.
    - **Finish:** the real-data numbers (LANL, CIC-IDS2017) from this file, and "299 automated tests; settings were tuned on validation data only, never on test data."
+
 

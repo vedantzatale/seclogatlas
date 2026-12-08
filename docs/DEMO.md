@@ -1,4 +1,4 @@
-# SecLog Atlas: demonstration script (about 10 minutes)
+﻿# SecLog Atlas: demonstration script (about 10 minutes)
 
 ## Before the demo
 
@@ -24,9 +24,9 @@
 ## 2. Overview page (1 min)
 
 - Show the metric tiles: **2 alerting cases in 2.4 days**, out of 116 detections and 12 cases.
-- **Funnel chart:** "thousands of events → 116 detections → 12 cases → 2 alerts". This is the core message.
+- **Funnel chart:** "thousands of events â†’ 116 detections â†’ 12 cases â†’ 2 alerts". This is the core message.
 - **Risk chart:** every dot is a case. The two attack cases sit far right of the dashed alert line; everything benign sits on the left.
-- Show the table B0 → B3. Each layer improves on the previous one:
+- Show the table B0 â†’ B3. Each layer improves on the previous one:
   - B0, rules only: F1 0.62
   - B1, + Isolation Forest: 0.74
   - B2, + time-window correlation: 0.79
@@ -41,7 +41,7 @@
 ## 4. Case investigation: the core of the demo (4 min)
 
 1. Select case #2 (INC-006).
-2. **Why this risk score:** evidence × diversity × context. It has 5 anomaly types across 4 sources and touches critical servers plus a device never seen in training. Every number has a written explanation.
+2. **Why this risk score:** evidence Ã— diversity Ã— context. It has 5 anomaly types across 4 sources and touches critical servers plus a device never seen in training. Every number has a written explanation.
 3. **Attack graph:** boxes are computers, arrows are what the evidence shows between them, colour = attack stage. Follow the arrows from the attacker's machine to the servers it reached.
 4. **Attack phases:** discovery (DNS reconnaissance) at 09:45, credential access (password spray, R008) at 10:00, then execution (rare process) and exfiltration (large transfer to a new host) at 10:10.
 4. **Timeline:** red rows are evidence and white rows are surrounding context. Toggle "Evidence only".
@@ -58,14 +58,15 @@
   - Switch to the second browser tab (http://localhost:8502, started with `scripts\run_demo.ps1 -Lanl` in a second terminal). It shows the same dashboard on the real LANL alert queue.
   - Open one real case and show its attack graph. Say: "this is real enterprise data, not ours."
   - Give the results from `evaluation.md` (LANL section).
-- **Supervised classification (CIC-IDS2017):** 2.5 M flows, 9 attack families, macro-F1 0.885. Class weighting raises rare-class recall from 0 to 0.43–1.0. Attack detection recall is 99.96% at a 0.18% false-positive rate.
-- **Architecture:** parser → store (SQLite here, PostgreSQL to share) → features → models → risk engine → API and dashboard.
+- **Supervised classification (CIC-IDS2017):** 2.5 M flows, 9 attack families, macro-F1 0.885. Class weighting raises rare-class recall from 0 to 0.43â€“1.0. Attack detection recall is 99.96% at a 0.18% false-positive rate.
+- **Architecture:** parser â†’ store (SQLite here, PostgreSQL to share) â†’ features â†’ models â†’ risk engine â†’ API and dashboard.
   - Show http://localhost:8000/docs if the API is running.
   - `docker compose up` runs the same stack in containers.
-- **Quality:** more than 290 automated tests. Ground-truth labels are never visible to the detectors, which is enforced by a test. Settings are tuned on validation data only, never on test data.
+- **Quality:** more than 300 automated tests. Ground-truth labels are never visible to the detectors, which is enforced by a test. Settings are tuned on validation data only, never on test data.
 
 ## If something goes wrong
 
 - **The dashboard doesn't open:** browse to http://localhost:8501 manually.
 - **Port already in use:** close the other Streamlit window, or add `--server.port 8502` to the command in `scripts/run_demo.ps1`.
 - **Rebuild from scratch:** `scripts\run_demo.ps1 -Rebuild`.
+
