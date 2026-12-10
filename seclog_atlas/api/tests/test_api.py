@@ -64,8 +64,12 @@ def test_errors_are_explicit(client, path, params, code):
 def test_postgres_backend_returns_identical_timelines(world):  # noqa: F811
     from seclog_atlas.storage.postgres_store import PostgresEventStore, copy_from_sqlite
     dsn = os.environ["SECLOG_TEST_PG_DSN"]
-    counts = copy_from_sqlite(world["store"].path, dsn, "tl")
-    assert counts == {"events": 9, "raw_references": 9}
+    sqlite = world["store"]
+    counts = copy_from_sqlite(sqlite.path, dsn, "tl")
+    assert counts == {
+        "events": sqlite.count_events("tl"),
+        "raw_references": sum(1 for _ in sqlite.iter_raw_references("tl")),
+    }
     with PostgresEventStore(dsn) as pg:
         a = build_case_timeline(world["case"], world["signals"], world["store"], dataset_id="tl")
         b = build_case_timeline(world["case"], world["signals"], pg, dataset_id="tl")

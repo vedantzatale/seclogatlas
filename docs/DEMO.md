@@ -52,12 +52,68 @@ In the pinned Windows environment (Python 3.13.5), seed 7 produced **25,902 norm
 
 ## Optional deployment and LANL
 
-The Docker image generates seed-7 data during the build. Compose stores generated artifacts in its own named volume. The PostgreSQL profile loads the SQLite event store and adds an API on port 8001. Phase 1 checked the configuration statically. Run these commands on a machine with Docker to verify the containers.
+The Windows demonstration uses SQLite for ingestion, detection and timeline queries, with JSONL cases and signals shared by Streamlit and FastAPI. For an unlabeled application demo, use **New Investigation** and the [upload instructions](INVESTIGATE.md#upload-in-the-dashboard). Keep the labeled seed-7 workflow ready as a fallback.
+
+The Docker image generates seed-7 data during the build. Compose keeps generated artifacts and dashboard uploads in the `demo-work` named volume, and PostgreSQL data in `pgdata`. The PostgreSQL profile copies normalized events and raw references from a finished SQLite store and serves them on API port 8001. Case and signal files remain on disk. The dashboard and ingestion pipeline continue to use SQLite.
+
+Use a separate Compose project name for validation so its containers, network and volumes are isolated. Phase 4 used Docker Desktop's `desktop-linux` context with Engine 29.10.1 and Compose v5.8.1. If an existing PowerShell window cannot find the Docker command, reopen it or add the installation's `resources\bin` directory to the process PATH.
 
 ```powershell
-docker compose up --build
-docker compose --profile postgres up --build
+$project = 'seclog-phase4-verify'
+docker compose -p $project --profile postgres config --quiet
+docker compose -p $project --profile postgres build prepare
+docker compose -p $project --profile postgres pull db
+docker compose -p $project --profile postgres up -d --no-build --pull never --wait --wait-timeout 120
 ```
+
+Open [Streamlit](http://127.0.0.1:8501), the [SQLite API](http://127.0.0.1:8000/docs), and the [PostgreSQL API](http://127.0.0.1:8001/docs). Run the parity tests against a separate test database in that instance. Create it once per fresh PostgreSQL volume.
+
+```powershell
+docker compose -p $project --profile postgres ps -a
+Invoke-RestMethod http://127.0.0.1:8001/health
+docker compose -p $project --profile postgres exec -T db createdb -U seclog seclog_parity
+$env:SECLOG_TEST_PG_DSN = 'postgresql://seclog:seclog@127.0.0.1:5432/seclog_parity'
+.\.venv\Scripts\python.exe -m pytest -q seclog_atlas/api/tests/test_api.py -k postgres
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+Phase 4 used PostgreSQL 17.12. Compose prepared seed 7 and migrated **25,902 events and 26,193 raw references**. Both APIs returned the same **12 cases, 2 alerts and 116 signals**, with matching case and entity timelines and event details. The browser verified all **1,086** raw references in the top synthetic case. The two plain/gzip PostgreSQL parity tests passed, and the full Windows suite passed **325 tests with zero skips** against the separate test database.
+
+### Serve an uploaded investigation from PostgreSQL
+
+Use **New Investigation** in the containerized dashboard and copy the completed investigation ID. The following commands migrate its SQLite event store and start a separate API for its case files. The original demo API remains on port 8001.
+
+```powershell
+$id = '<completed-investigation-id>'
+$result = "/work/investigations/$id/result"
+docker compose -p $project --profile postgres exec -T api-pg python scripts/load_postgres.py --store "$result/store" --dsn 'postgresql://seclog:seclog@db:5432/seclog'
+docker compose -p $project --profile postgres run -d --no-deps --name seclog-phase4-lanl-api -p 127.0.0.1:8003:8000 -e "SECLOG_RUN=$result/run" api-pg
+Invoke-RestMethod http://127.0.0.1:8003/health
+```
+
+Open the [uploaded investigation API](http://127.0.0.1:8003/docs). Phase 4 uploaded the four-source unlabeled [LANL pilot](INVESTIGATE.md#real-data) through Streamlit. Its Docker run produced **513 signals, 14 cases and one alert**. The alert timeline verified **1,767 of 1,767 raw references** in the browser and from the PostgreSQL API.
+
+### Restart and stop
+
+Restart PostgreSQL first and check it is healthy with `docker compose -p $project --profile postgres ps`. Then restart the app services. The one-off LANL API can be restarted by its container name if it was created.
+
+```powershell
+docker compose -p $project --profile postgres restart db
+docker compose -p $project --profile postgres ps
+docker compose -p $project --profile postgres restart api api-pg dashboard
+docker restart seclog-phase4-lanl-api
+```
+
+In Phase 4, restarting these services preserved all three complete PostgreSQL datasets, the saved upload files and investigation artifacts, and the API case and timeline results. The loader's exit timestamp stayed the same. The uploaded LANL investigation reopened from **New Investigation → Completed investigations** after the restart.
+
+Stop the Compose services and retain their containers and named volumes.
+
+```powershell
+docker stop seclog-phase4-lanl-api
+docker compose -p $project --profile postgres stop
+```
+
+For the Windows SQLite fallback while Compose is running, use `run_demo.ps1 -Port 8504` for Streamlit and `run_demo.ps1 -Mode Api -Port 8004` in another terminal. The native launcher retains its own SQLite store, cases and evidence files.
 
 For an existing LANL run, supply the store and exported bundle explicitly. Supply the matching raw dataset directory to enable raw-line verification.
 
@@ -65,5 +121,5 @@ For an existing LANL run, supply the store and exported bundle explicitly. Suppl
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_demo.ps1 -Lanl -LanlStore C:\path\to\store -LanlBundle C:\path\to\bundle -LanlDataRoot C:\path\to\raw-data
 ```
 
-LANL dashboard defaults to port 8502. The [LANL and CIC-IDS2017 evaluation](evaluation.md) records prior runs and their limitations. Phase 1 uses generated data and did not rerun either benchmark. The default LANL exporter drops cases above 2,000 signals, including the largest case with the reported labeled hits, so avoid using the exported queue to claim that the case is visible.
+LANL dashboard defaults to port 8502. The [LANL and CIC-IDS2017 evaluation](evaluation.md) records prior benchmark runs and their limitations. The default LANL exporter drops cases above 2,000 signals, including the largest case with the reported labeled hits, so use the bounded Phase 4 pilot for a traceable LANL walkthrough.
 

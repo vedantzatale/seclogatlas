@@ -7,7 +7,8 @@ from bisect import bisect_left
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Sequence
+from time import perf_counter
+from typing import Callable, Sequence
 
 from seclog_atlas.contracts import NormalizedEvent
 from seclog_atlas.detection.anomaly_detector import (
@@ -41,12 +42,15 @@ def _windows(events: Sequence[NormalizedEvent], investigate_from: datetime | Non
 
 def investigate(
     events: Sequence[NormalizedEvent], config: DetectionConfig, run_dir: Path,
-    investigate_from: datetime | None = None,
+    investigate_from: datetime | None = None, *, progress: Callable[[str], None],
+    timings: dict[str, float],
 ) -> dict:
     """Write operational signals and ranked cases and return counts for the run summary."""
     if config.threshold.policy == "max_f1":
         raise ValueError("Investigation needs an unlabeled threshold policy: auto, quantile, or fixed")
 
+    progress("Constructing behavioral baselines and applying detection rules")
+    started = perf_counter()
     clean, warnings = sanitize_events(events)
     ordered = chronological(clean)
     cut_train, cut_investigate = _windows(ordered, investigate_from)
@@ -57,11 +61,17 @@ def investigate(
     target_ids = set(by_id)
     training_ids = {event.event_id for event in training}
     calibration_ids = {event.event_id for event in calibration}
+    timings["baseline_and_rules_seconds"] = perf_counter() - started
 
     # The extractors read earlier rows before updating their history. Training fits on
     # training rows only. Calibration scores and investigation scores use that frozen model.
+    progress("Extracting chronological features")
+    started = perf_counter()
     tables = {"auth": extract_event_features(ordered, config, baseline),
               **extract_source_features(ordered, config)}
+    timings["feature_extraction_seconds"] = perf_counter() - started
+    progress("Training and scoring source models")
+    started = perf_counter()
     models = {}
     for source in ("auth", *config.anomaly.sources):
         table = tables.get(source)
@@ -87,8 +97,12 @@ def investigate(
         signals.extend(anomaly_signals(detector, scored, score(detector, scored), by_id, config))
         model_status.update(status="fitted", threshold=threshold, policy=meta["policy"], scored_rows=len(scored))
 
+    timings["model_training_and_inference_seconds"] = perf_counter() - started
+    progress("Correlating signals and ranking cases")
+    started = perf_counter()
     signals = sort_signals(signals)
     cases = build_cases(signals, config, EntityContext.from_baseline(baseline, config))
+    timings["correlation_and_cases_seconds"] = perf_counter() - started
     write_jsonl(run_dir / "signals.jsonl", signals)
     write_jsonl(run_dir / "groups_B3.jsonl", cases)
     (run_dir / "rule_baseline.json").write_text(baseline.to_json() + "\n", encoding="utf-8")

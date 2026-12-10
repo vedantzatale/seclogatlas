@@ -153,9 +153,12 @@ PARSERS: Dict[SourceType, Callable[[List[str]], Tuple[ParsedFields, List[Quality
     SourceType.NETFLOW: parse_netflow,
 }
 
-EXPECTED_COLUMNS: Dict[SourceType, int] = {
-    SourceType.AUTH: 9,
-    SourceType.PROCESS: 5,
-    SourceType.DNS: 3,
-    SourceType.NETFLOW: 9,
+SOURCE_COLUMNS = {
+    SourceType.AUTH: ("time", "src_user", "dst_user", "src_computer", "dst_computer",
+                      "auth_type", "logon_type", "auth_orientation", "success"),
+    SourceType.PROCESS: ("time", "user", "computer", "process_name", "start_end"),
+    SourceType.DNS: ("time", "src_computer", "computer_resolved"),
+    SourceType.NETFLOW: ("time", "duration", "src_computer", "src_port", "dst_computer",
+                         "dst_port", "protocol", "packet_count", "byte_count"),
 }
+EXPECTED_COLUMNS = {source: len(columns) for source, columns in SOURCE_COLUMNS.items()}

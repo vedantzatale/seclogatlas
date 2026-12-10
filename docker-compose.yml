@@ -43,6 +43,8 @@ services:
 
   dashboard:
     <<: *app
+    environment:
+      SECLOG_UPLOAD_ROOT: /work/investigations
     command: >
       python -m streamlit run dashboard/app.py --server.address 0.0.0.0 --server.port 8501
       --server.headless true --browser.gatherUsageStats false

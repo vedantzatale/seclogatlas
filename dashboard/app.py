@@ -12,6 +12,7 @@ The store is opened read-only, so the dashboard works while other jobs run.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,7 +21,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from seclog_atlas.contracts import TimeWindow  # noqa: E402
 from seclog_atlas.dashboard.data import (  # noqa: E402
@@ -38,6 +40,7 @@ from seclog_atlas.dashboard.data import (  # noqa: E402
     timeline_rows,
 )
 from seclog_atlas.storage import EventStore  # noqa: E402
+from seclog_atlas.dashboard.upload_page import show_upload_page  # noqa: E402
 from seclog_atlas.timeline import TimelineConfig, build_case_timeline, build_entity_timeline, verify_timeline  # noqa: E402
 
 st.set_page_config(page_title="SecLog Atlas", layout="wide")
@@ -178,10 +181,19 @@ def show_timeline(timeline, key: str) -> None:
 # ---- sidebar ----------------------------------------------------------------------------
 
 st.sidebar.title("SecLog Atlas")
-store_dir = st.sidebar.text_input("Store directory", ARGS.store)
-run_dir = st.sidebar.text_input("Run directory", ARGS.run)
-st.session_state["data_root"] = st.sidebar.text_input("Dataset root (raw logs)", ARGS.data_root)
-page = st.sidebar.radio("Page", ["Overview", "Alert queue", "Case investigation", "Entity timeline"])
+st.session_state.setdefault("selected_store", ARGS.store)
+st.session_state.setdefault("selected_run", ARGS.run)
+st.session_state.setdefault("selected_data_root", ARGS.data_root)
+store_dir = st.sidebar.text_input("Store directory", key="selected_store")
+run_dir = st.sidebar.text_input("Run directory", key="selected_run")
+st.session_state["data_root"] = st.sidebar.text_input("Dataset root (raw logs)", key="selected_data_root")
+page = st.sidebar.radio("Page", ["Overview", "Alert queue", "Case investigation", "Entity timeline",
+                                "New Investigation"], key="selected_page")
+
+if page == "New Investigation":
+    upload_root = Path(os.environ.get("SECLOG_UPLOAD_ROOT", ROOT / "outputs" / "dashboard-investigations"))
+    show_upload_page(upload_root)
+    st.stop()
 
 if not (store_dir and run_dir and Path(run_dir, "groups_B3.jsonl").exists()
         and Path(store_dir, "events.sqlite").exists()):
