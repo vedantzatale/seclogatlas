@@ -141,9 +141,11 @@ def attack_graph_dot(timeline: Timeline, max_edges: int = 60) -> str:
 
 
 def funnel_rows(summary: Optional[dict], n_signals: int, cases: List[AlertCase]) -> List[dict]:
-    """From raw test events to the analyst's queue."""
+    """From the analyzed event window to the analyst's queue."""
     rows = []
-    if summary and summary.get("population_rows"):
+    if summary and summary.get("investigated_events"):
+        rows.append({"step": "1. Events investigated", "count": summary["investigated_events"]})
+    elif summary and summary.get("population_rows"):
         rows.append({"step": "1. Events in the test period", "count": int(summary["population_rows"])})
     bundle = (summary or {}).get("bundle")                 # an exported subset: report the full run's totals
     rows += [{"step": "2. Detections (rules + models)", "count": bundle["total_signals"] if bundle else n_signals},
@@ -174,7 +176,7 @@ def risk_rows(cases: List[AlertCase]) -> List[dict]:
 
 def _jsonl(path: Path, model):
     if not path.exists():
-        raise FileNotFoundError(f"{path} not found: run scripts/run_baselines.py first")
+        raise FileNotFoundError(f"{path} not found: provide a completed investigation or evaluation run")
     with path.open(encoding="utf-8") as handle:
         return [model.model_validate_json(line) for line in handle if line.strip()]
 

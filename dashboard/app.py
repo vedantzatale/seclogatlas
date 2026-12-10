@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import altair as alt
@@ -108,9 +108,10 @@ def overview_frames(run_dir: str):
 
 def show_overview_charts(run_dir: str, threshold: float) -> None:
     funnel, activity, risk = overview_frames(run_dir)
+    scale = "log" if (funnel["count"] > 0).all() else "linear"
     st.subheader("From raw events to a short alert queue")
     st.altair_chart(alt.Chart(funnel).mark_bar(color="#4C78A8").encode(
-        x=alt.X("count:Q", scale=alt.Scale(type="log"), title="count (log scale)"),
+        x=alt.X("count:Q", scale=alt.Scale(type=scale), title="count (log scale)" if scale == "log" else "count"),
         y=alt.Y("step:N", sort=None, title=None),
         tooltip=["step", alt.Tooltip("count:Q", format=",")]).properties(height=170)
         + alt.Chart(funnel).mark_text(align="left", dx=4).encode(
@@ -185,19 +186,23 @@ page = st.sidebar.radio("Page", ["Overview", "Alert queue", "Case investigation"
 if not (store_dir and run_dir and Path(run_dir, "groups_B3.jsonl").exists()
         and Path(store_dir, "events.sqlite").exists()):
     st.title("SecLog Atlas")
-    st.warning("Set the store directory (with events.sqlite) and the run directory (output of "
-               "scripts/run_baselines.py) in the sidebar.")
+    st.warning("Set the store directory (with events.sqlite) and the run directory from "
+               "scripts/investigate_logs.py or scripts/run_baselines.py in the sidebar.")
     st.stop()
 
 cases, signals = cases_and_signals(run_dir)
 summary = summary_of(run_dir) or {}
 alerting = [c for c in cases if c.alert]
+operational = summary.get("mode") == "investigation"
 
 # ---- pages ------------------------------------------------------------------------------
 
 if page == "Overview":
     st.title("Overview")
-    st.caption(f"Dataset {summary.get('dataset_id', '?')}; labels {summary.get('label_completeness', '?')}")
+    if operational:
+        st.caption(f"Dataset {summary['dataset_id']} · Unlabeled investigation")
+    else:
+        st.caption(f"Dataset {summary.get('dataset_id', '?')}; labels {summary.get('label_completeness', '?')}")
     if summary.get("bundle"):
         b = summary["bundle"]
         st.info(f"Showing an exported subset: {b['cases_kept']} cases and {b['signals_kept']:,} detections out of "
@@ -206,13 +211,24 @@ if page == "Overview":
     queue = summary.get("group_metrics", {}).get("B3", {})
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Alerting cases", len(alerting))
-    c2.metric("Alerts per day", queue.get("alerts_per_day", "n/a"))
+    if operational:
+        c2.metric("Investigated events", f"{summary['investigated_events']:,}")
+    else:
+        c2.metric("Alerts per day", queue.get("alerts_per_day", "n/a"))
     c3.metric("Cases (all)", len(cases))
     c4.metric("Detections", f"{len(signals):,}")
     risk_threshold = next((f.value for c in cases for f in c.risk_factors if f.name == "alert_threshold"), None)
     show_overview_charts(run_dir, risk_threshold or float(summary.get("alert_min_risk", 6.0)))
-    st.subheader("Detection quality on the test period")
-    st.caption("Evaluation only: these numbers use ground-truth labels, which the detectors never see.")
+    if operational:
+        ingest = summary["ingestion"]
+        st.caption(f"Read {ingest['rows_read']:,} rows. Rejected {ingest['rejected']:,} and collapsed "
+                   f"{ingest['duplicates_collapsed']:,} duplicates. Trained on {summary['training_events']:,} "
+                   f"events and set model thresholds using {summary['calibration_events']:,} later events.")
+        if not cases:
+            st.info("No investigation cases were generated for this window.")
+    else:
+        st.subheader("Detection quality on the test period")
+        st.caption("Evaluation only: these numbers use ground-truth labels, which the detectors never see.")
     if summary.get("metrics"):
         st.dataframe(pd.DataFrame(metric_rows(summary)), hide_index=True, width="stretch")
     if queue:
@@ -236,6 +252,9 @@ elif page == "Alert queue":
 elif page == "Case investigation":
     st.title("Case investigation")
     choices = alerting or cases
+    if not choices:
+        st.info("No cases to investigate. Use Entity timeline to browse available events.")
+        st.stop()
     labels = {c.case_id: f"#{c.priority_rank}  risk {c.risk_score:.1f}  {c.window.start:%Y-%m-%d %H:%M}  "
                          f"{', '.join(c.anomaly_types)}" for c in choices}
     case_id = st.selectbox("Case", list(labels), format_func=labels.get)
@@ -252,10 +271,13 @@ else:
     default = alerting[0] if alerting else (cases[0] if cases else None)
     key = st.text_input("Entity (host:C5 or user:U1@DOM1)",
                         default.entity_keys[0] if default and default.entity_keys else "")
-    start_day = default.window.start.date() if default else datetime.now(timezone.utc).date()
+    start = default.window.start if default else (
+        datetime.fromisoformat(summary["investigated_from"])
+        if summary.get("investigated_from") else datetime.now(timezone.utc).replace(hour=0, minute=0, second=0)
+    )
     c1, c2, c3, c4 = st.columns(4)
-    d0 = c1.date_input("From (UTC)", start_day)
-    t0 = c2.time_input("at", default.window.start.time().replace(microsecond=0) if default else time(0))
+    d0 = c1.date_input("From (UTC)", start.date())
+    t0 = c2.time_input("at", start.time().replace(microsecond=0))
     hours = c3.number_input("Hours", min_value=0.25, max_value=72.0, value=2.0, step=0.25)
     c4.write("")
     if key and ":" in key:

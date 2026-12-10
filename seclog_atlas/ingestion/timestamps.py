@@ -50,7 +50,10 @@ def parse_timestamp(
             raise TimestampError(f"relative timestamp is not an integer: {value!r}") from None
         if offset < 0:
             raise TimestampError(f"relative timestamp is negative: {offset}")
-        return anchor + timedelta(seconds=offset), [RELATIVE_FLAG]
+        try:
+            return anchor + timedelta(seconds=offset), [RELATIVE_FLAG]
+        except OverflowError:
+            raise TimestampError(f"relative timestamp out of range: {value!r}") from None
 
     if basis == TimeBasis.EPOCH_SECONDS:
         try:
@@ -59,7 +62,10 @@ def parse_timestamp(
             raise TimestampError(f"epoch timestamp is not numeric: {value!r}") from None
         if not math.isfinite(seconds) or seconds < 0:
             raise TimestampError(f"epoch timestamp out of range: {value!r}")
-        return datetime.fromtimestamp(seconds, tz=timezone.utc), []
+        try:
+            return datetime.fromtimestamp(seconds, tz=timezone.utc), []
+        except (OverflowError, OSError, ValueError):
+            raise TimestampError(f"epoch timestamp out of range: {value!r}") from None
 
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -67,4 +73,7 @@ def parse_timestamp(
         raise TimestampError(f"not an ISO-8601 timestamp: {value!r}") from None
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=timezone.utc), [TIMEZONE_ASSUMED_FLAG]
-    return parsed.astimezone(timezone.utc), []
+    try:
+        return parsed.astimezone(timezone.utc), []
+    except OverflowError:
+        raise TimestampError(f"ISO-8601 timestamp out of UTC range: {value!r}") from None

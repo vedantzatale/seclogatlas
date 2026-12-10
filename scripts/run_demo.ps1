@@ -9,6 +9,7 @@ param(
     [ValidateRange(0, 65535)]
     [int]$Port = 0,
     [switch]$Rebuild,
+    [string]$Investigation,
     [switch]$Lanl,
     [string]$LanlStore,
     [string]$LanlBundle,
@@ -59,7 +60,20 @@ if (-not $pythonExecutable -or -not (Test-Path -LiteralPath $pythonExecutable -P
     throw "Demo Python was not found. Create .venv and install the dependencies using docs/DEMO.md, or pass -Python <python executable>."
 }
 
-if ($Lanl) {
+if ($Investigation) {
+    if ($Lanl -or $Rebuild -or $Work -or $Mode -eq "Prepare") {
+        throw "Use -Investigation with Dashboard or Api and without -Lanl, -Rebuild or -Work."
+    }
+    $investigationRoot = Get-AbsolutePath $Investigation
+    $store = Join-Path $investigationRoot "store"
+    $run = Join-Path $investigationRoot "run"
+    $dataRoot = Join-Path $investigationRoot "data"
+    if (-not (Test-RunFiles $store $run) -or
+        -not (Test-Path -LiteralPath (Join-Path $run "summary.json") -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $dataRoot "dataset_manifest.json") -PathType Leaf)) {
+        throw "Investigation is incomplete at $investigationRoot. Run scripts/investigate_logs.py with a new output directory."
+    }
+} elseif ($Lanl) {
     if ($Rebuild -or $Mode -eq "Prepare" -or -not $LanlStore -or -not $LanlBundle) {
         throw "LANL mode requires an existing -LanlStore and -LanlBundle and supports Dashboard or Api. Use -LanlDataRoot to enable raw-line verification."
     }
@@ -86,7 +100,7 @@ try {
     if ($Mode -eq "Api") { $imports += ", fastapi, uvicorn" }
     Invoke-DemoPython "Dependency check; install the packages listed in docs/DEMO.md" @("-c", $imports)
 
-    if (-not $Lanl) {
+    if (-not ($Lanl -or $Investigation)) {
         [System.IO.Directory]::CreateDirectory($workDir) | Out-Null
         $generation = $null
         $build = $false

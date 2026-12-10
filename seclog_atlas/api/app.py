@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List
 
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
@@ -73,7 +73,7 @@ def create_app(run_dir: Path, open_store: Callable[[], object], backend: str = "
 
     @app.get("/summary")
     def get_summary():
-        """Evaluation summary of the run (uses ground-truth labels; evaluation only)."""
+        """Operational counts or the evaluation summary, depending on the run type."""
         return summary
 
     @app.get("/cases", response_model=List[AlertCase])
@@ -121,7 +121,7 @@ def create_app(run_dir: Path, open_store: Callable[[], object], backend: str = "
 def create_app_from_env() -> FastAPI:
     run = os.environ.get("SECLOG_RUN")
     if not run:
-        raise RuntimeError("set SECLOG_RUN to a run directory written by scripts/run_baselines.py")
+        raise RuntimeError("set SECLOG_RUN to a completed investigation or evaluation run directory")
     if os.environ.get("SECLOG_PG_DSN"):
         from seclog_atlas.storage.postgres_store import PostgresEventStore
         dsn = os.environ["SECLOG_PG_DSN"]

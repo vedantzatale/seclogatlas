@@ -23,6 +23,8 @@ py -3.13 -m venv .venv
 
 For the clean-checkout Windows demo, use the launcher and rehearsal steps in the [demo guide](docs/DEMO.md). The launcher generates the seed-7 synthetic dataset and builds the SQLite store and ranked cases automatically.
 
+For a new batch of logs without ground truth, use the [unlabeled investigation guide](docs/INVESTIGATE.md). It covers the supported file layouts, the CLI, and opening the resulting cases in the dashboard and API.
+
 Ingest the controlled fixture (reports rows read/rejected, writes the event store and quality report):
 
 ```powershell
