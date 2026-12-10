@@ -1,26 +1,27 @@
 # SecLog Atlas
 
-**An explainable security-analytics framework for temporal attack reconstruction, calibrated incident confidence and evidence traceability.**
+**An explainable security-analytics framework for timeline reconstruction, ranked investigation cases and evidence traceability.**
 
 Sponsor: Fujitsu · Institution: Vishwakarma Institute of Technology, Pune · Guide: Prof. Ranjana Jadhav
 Team: Vedant Zatale, Yash Agrawal, Yash Lulla, Harshada Gadade
 
-SecLog Atlas ingests security logs (LANL Cyber1 and controlled scenarios), detects suspicious behaviour with explainable rules and anomaly detection, reconstructs related activity over time, estimates calibrated incident confidence, reasons explicitly about missing telemetry, and keeps every conclusion traceable to its raw record. It supports investigation; it never blocks or responds automatically.
+SecLog Atlas ingests security logs from LANL Cyber1 and controlled scenarios. It detects suspicious behaviour with rules and anomaly models, ranks related activity as investigation cases, and traces timeline evidence to raw records. It flags telemetry quality issues and supports human investigation.
 
 > **Status:** under active development. See [docs/ROADMAP.md](docs/ROADMAP.md) for progress against FR-01–FR-32 and [docs/BUILD_LOG.md](docs/BUILD_LOG.md) for a record of every milestone. No performance claims are made until the locked evaluation exists.
 
 ## Setup
 
-Requires Python 3.10+ (tested on 3.13.5, Windows 11).
+Use Python 3.13 on Windows. The pinned demo dependencies were verified with Python 3.13.5.
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m pytest -q
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
 ## Usage
+
+For the clean-checkout Windows demo, use the launcher and rehearsal steps in the [demo guide](docs/DEMO.md). The launcher generates the seed-7 synthetic dataset and builds the SQLite store and ranked cases automatically.
 
 Ingest the controlled fixture (reports rows read/rejected, writes the event store and quality report):
 
@@ -57,14 +58,14 @@ LANL red-team labels are partial: unlabelled events are treated as **unknown, no
 
 ```
 seclog_atlas/
-  contracts/          frozen cross-module schemas (v1.1.0)
+  contracts/          frozen cross-module schemas (v1.5.0)
   ingestion/          LANL parsers, timestamps, pipeline, quality report
   storage/            SQLite event store; separate evaluation-only label store
-  detection/          rules R001-R008, leakage-safe features, Isolation Forest (docs/detection.md)
+  detection/          rules R001-R012, behavioural features, Isolation Forest, correlation and risk ranking
 configs/              detection.yaml (all thresholds; hash recorded on every detection)
   evaluation/         evaluation-only: labels, campaign-aware splits, metrics, baselines B0-B2
   synthetic/          seeded demo dataset generator (LANL format, labels in protected/)
-  next_best_evidence/ legacy selector prototype; replaced in Milestone 8
+  next_best_evidence/ separate research selector prototype
 scripts/              command-line tools
 data/fixtures/        committed controlled scenarios
 docs/                 audit, contracts, data dictionary, roadmap, build log, reference documents

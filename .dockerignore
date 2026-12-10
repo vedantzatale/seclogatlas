@@ -5,6 +5,5 @@
 **/*.pyc
 outputs
 work
-data/*
-!data/demo
+data
 docs

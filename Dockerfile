@@ -11,10 +11,12 @@ COPY seclog_atlas ./seclog_atlas
 COPY scripts ./scripts
 COPY dashboard ./dashboard
 COPY configs ./configs
-COPY data/demo ./data/demo
 
-RUN useradd --create-home seclog && mkdir -p /work && chown seclog /work
+RUN python scripts/generate_demo_data.py --out /app/data/demo --seed 7 \
+    && useradd --create-home seclog \
+    && install -d -o seclog -g seclog /work \
+    && install -o seclog -g seclog /dev/null /work/.seclog-atlas
 USER seclog
 
 EXPOSE 8000 8501
-CMD ["uvicorn", "seclog_atlas.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "seclog_atlas.api.app:create_app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8000"]

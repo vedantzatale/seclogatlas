@@ -1,4 +1,4 @@
-﻿# SecLog Atlas: project status (8 December 2026)
+# SecLog Atlas: project status (8 December 2026)
 
 ## What the project is, in plain words
 
@@ -51,20 +51,4 @@ There is also a separate **classifier** that recognises 9 kinds of network attac
 
 ## How to give the live demo
 
-1. Plug in the laptop and close heavy programs.
-2. Open PowerShell in `E:\seclog\SecLog\SecLogs` and run:
-   ```
-   powershell -ExecutionPolicy Bypass -File scripts\run_demo.ps1
-   ```
-3. The browser opens http://localhost:8501. If it doesn't, open that address yourself.
-4. Follow `docs/DEMO.md`. The short version:
-   - **Overview page:** "116 detections became 12 cases, and only 2 alert. Both are real attacks."
-   - **Alert queue:** attack cases score 280 and 162; normal activity scores at most 3.8.
-   - **Case investigation, case #2:**
-     - read the risk explanation;
-     - show the attack phases (scan â†’ password spray â†’ tool run â†’ data theft);
-     - click **"Verify every line against the raw logs"**.
-   - **Entity timeline:** type `host:C500` to see everything one computer did.
-   - **Finish:** the real-data numbers (LANL, CIC-IDS2017) from this file, and "299 automated tests; settings were tuned on validation data only, never on test data."
-
-
+Use the [demo guide](DEMO.md) for current Windows commands and the figures reproduced on synthetic data. The LANL and CIC figures above are from the recorded evaluation runs.

@@ -3,23 +3,34 @@
 #   docker compose up --build                      # demo: build store + run, then API :8000 and dashboard :8501
 #   docker compose --profile postgres up --build   # also PostgreSQL, loaded from the store; API-PG on :8001
 #
-# Real data: set SECLOG_WORK to a directory holding store/ and run/ (from scripts/ingest.py and
-# scripts/run_baselines.py on the host), e.g. SECLOG_WORK=E:/seclog/work/lanl-d11-13. The prepare
-# step skips work that already exists. Ports are bound to localhost only.
+# The default named volume holds generated synthetic outputs. To serve existing artifacts, set
+# SECLOG_WORK to their absolute directory. It must contain store/ and run/. Ports bind to localhost.
 
 x-app: &app
   build: .
   image: seclog-atlas:latest
   volumes:
-    - ${SECLOG_WORK:-./work}:/work
+    - ${SECLOG_WORK:-demo-work}:/work
 
 services:
   prepare:                       # one-shot: ingest the demo and run detection + evaluation if not done yet
     <<: *app
-    command: >
-      sh -c "test -f /work/run/groups_B3.jsonl ||
-             (python scripts/ingest.py --manifest data/demo/dataset_manifest.json --out /work/store --labels --no-jsonl &&
-              python scripts/run_baselines.py --store /work/store --out /work/run)"
+    command:
+      - sh
+      - -ec
+      - |
+        if test -f /work/store/events.sqlite &&
+           test -f /work/run/groups_B3.jsonl &&
+           test -f /work/run/signals.jsonl &&
+           test -f /work/run/summary.json; then
+          exit 0
+        fi
+        if test -e /work/store || test -e /work/run; then
+          echo 'Incomplete artifacts in /work. Use a new Compose project or point SECLOG_WORK at a complete run.' >&2
+          exit 1
+        fi
+        python scripts/ingest.py --manifest /app/data/demo/dataset_manifest.json --out /work/store --labels --no-jsonl
+        python scripts/run_baselines.py --store /work/store --out /work/run
 
   api:
     <<: *app
@@ -73,4 +84,5 @@ services:
       load: {condition: service_completed_successfully}
 
 volumes:
+  demo-work:
   pgdata:
