@@ -21,48 +21,64 @@ Start the local dashboard from the repository root.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_demo.ps1
 ```
 
-1. Open [Streamlit](http://127.0.0.1:8501) and go to **New Investigation** in the sidebar.
-2. Upload one file in each source slot you want to include. The slot sets the parser. Use a headerless UTF-8 file with the corresponding field order. Accepted extensions are `.txt`, `.csv`, `.txt.gz` and `.csv.gz`.
-3. Choose the timestamp format. For relative seconds, enter a timezone-aware anchor, such as `2026-01-05T00:00:00Z` for the seed-7 demo.
-4. Select **Start investigation**. The page reports validation, ingestion, feature extraction, model scoring and case generation. Review the counts and ranked cases. Select **Open latest investigation** to use the existing investigation pages.
-5. Use **Completed investigations** to reopen a saved run. To serve that run from FastAPI, copy the result path displayed on the page.
+1. Open [Streamlit](http://127.0.0.1:8501) and go to **Baseline Management**. Upload representative historical logs and set the timestamp format and anchor. The initial chronological split is 70% training and 30% calibration.
+2. Select **Train new version**, then select the saved version and click **Activate selected version**. You can train a new version with a different split or fresher history and reactivate any compatible previous version.
+3. Open **New Investigation** and choose a **Saved baseline**. Upload the later investigation logs in their source slots. Use headerless UTF-8 files with extensions `.txt`, `.csv`, `.txt.gz` or `.csv.gz`. Every normalized investigation timestamp must be strictly later than the selected version's last historical timestamp.
+4. For the Phase 4.1 demo ZIP, set both uploads to `relative_seconds` with anchor `2026-01-05T00:00:00Z`. Use the four files under `historical/raw` for training and the four under `investigation/raw` for scoring.
+5. Select **Start investigation**. Review total normalized events, rule and ML coverage, processing time, and ranked cases. Select **Open latest investigation** to use the existing investigation pages.
+6. Use **Completed investigations** to reopen a saved run, including runs created before Phase 4.1. To serve that run from FastAPI, copy the result path displayed on the page.
 
 ```powershell
 $result = 'C:\path\to\investigation-id\result'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_demo.ps1 -Investigation $result -Mode Api -Port 8003
 ```
 
-Upload storage defaults to `outputs/dashboard-investigations/<id>/`. Set `SECLOG_UPLOAD_ROOT` before startup to use a different directory. The original uploaded bytes are retained under `input/raw`, and the result carries its own evidence snapshot under `result/data/raw`. Filenames supplied by the browser are recorded as metadata. The application generates the paths and never overwrites a submitted investigation. A repeated identical submission in the same session reuses the existing result. Keep this dashboard local because its completed run selector is shared by operators on that instance.
+Upload storage defaults to `outputs/dashboard-investigations/<id>/`. Set `SECLOG_UPLOAD_ROOT` before startup to use a different directory. The original uploaded bytes are retained under `input/raw`, and the result carries its own evidence snapshot under `result/data/raw`. Filenames supplied by the browser are recorded as metadata. The application generates the paths and never overwrites a submitted investigation. A repeated submission with the same baseline and files in the same session reuses the existing result. Keep this dashboard local because its saved versions and completed runs are shared by operators on that instance.
 
 The limits are 16 MiB uploaded per file, 64 MiB decoded per file, 128 MiB decoded across all selected files, and 250,000 normalized events per investigation. A capped or failed run is excluded from the completed list. A well-formed file with no alerts can still be opened and investigated.
 
 ## Run on Windows
 
-From the repository root, follow the [Windows environment setup](DEMO.md#start-on-windows) once. Replace the manifest path with your input and choose a new output directory.
+From the repository root, follow the [Windows environment setup](DEMO.md#start-on-windows) once. Extract the demo ZIP under `outputs/phase4-1-demo`, or substitute your own manifest paths. Use a fresh result directory for each CLI run.
 
 ```powershell
-.\.venv\Scripts\python.exe .\scripts\investigate_logs.py --manifest .\incoming\dataset_manifest.json --out .\outputs\new-investigation
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_demo.ps1 -Investigation .\outputs\new-investigation -Port 8503
+$demo = '.\outputs\phase4-1-demo'
+$registry = "$demo\registry"
+$result = "$demo\cli-result"
+.\.venv\Scripts\python.exe .\scripts\train_baseline.py --manifest "$demo\historical\dataset_manifest.json" --baseline-root $registry --training-fraction 0.7 --activate
+.\.venv\Scripts\python.exe .\scripts\investigate_logs.py --manifest "$demo\investigation\dataset_manifest.json" --out $result --baseline-root $registry --baseline active
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_demo.ps1 -Investigation $result -Port 8503
 ```
 
 In a second PowerShell terminal, start FastAPI against the same investigation.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_demo.ps1 -Investigation .\outputs\new-investigation -Mode Api -Port 8003
+$env:SECLOG_BASELINE_ROOT = '.\outputs\phase4-1-demo\registry'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_demo.ps1 -Investigation .\outputs\phase4-1-demo\cli-result -Mode Api -Port 8004
 ```
 
-Open [Streamlit](http://127.0.0.1:8503) and [API docs](http://127.0.0.1:8003/docs). In **Alert queue**, toggle **Alerting cases only** to include cases below the risk threshold. Open a case, inspect **Why this risk score** and the timeline, and select **Verify every line against the raw logs**. **Entity timeline** can also browse an entity when no case was generated. The API returns counts from `/summary`, ranked cases from `/cases`, and timelines from `/cases/{case_id}/timeline` and `/entities/{entity_key}/timeline`.
+Open [Streamlit](http://127.0.0.1:8503) and [API docs](http://127.0.0.1:8004/docs). If that API port is in use, choose another. In **Alert queue**, toggle **Alerting cases only** to include cases below the risk threshold. Open a case, inspect **Why this risk score** and the timeline, and select **Verify every line against the raw logs**. The API returns the baseline used and coverage in `/summary`, the registry and its current active version in `/baselines`, and timelines in `/cases/{case_id}/timeline` and `/entities/{entity_key}/timeline`.
 
-To choose when investigation begins, add `--investigate-from 2026-01-14T09:00:00Z` to the CLI command and use a fresh output directory. Earlier rows provide training and calibration history. Without this option, the CLI uses roughly 50% for training, 20% for calibration, and 30% for investigation, with equal timestamps kept together.
+The CLI also accepts a saved version ID in place of `active`. For compatibility, omitting `--baseline` still invokes the earlier single-file split workflow, with optional `--investigate-from`. That workflow investigates only the designated final phase. The dashboard requires a saved baseline for new runs.
 
 ## What the workflow does
 
 1. The CLI validates the manifest and copies only its declared raw files into `data/raw/`. Protected and out-of-root paths are rejected. The generated manifest contains the ingestion fields and no evaluation annotations. Existing directories are refused, and input files are left intact.
 2. The shared parsers normalize events into `store/events.sqlite`. The store keeps raw file and line references, digests, and duplicate multiplicity. Review `store/quality_report.json` and `store/parse_errors.jsonl` for the ingestion results.
-3. Earlier events fit the existing user and device profiles and peer groups. Chronological features include destination sequence statistics and source-specific behavior. The existing Isolation Forest models fit on training events. A later window sets unlabeled quantile thresholds unless a fixed threshold was configured. Model fitting is skipped for sources with fewer than 20 training or 20 calibration rows, while the rules still run.
-4. The existing rules score the investigation window and Isolation Forest scores eligible investigation rows. Signals from the investigation window enter the existing B3 correlation and ranker. Streamlit and FastAPI read `run/signals.jsonl`, `run/groups_B3.jsonl`, and `run/summary.json`, and reconstruct timelines against the SQLite store. The completed summary contains operational counts. The existing `scripts/run_baselines.py` remains the separate labeled evaluation command.
+3. Explicit baseline training fits the existing user and device profiles, peer groups and Isolation Forest models on historical training events. A later historical window sets unlabeled thresholds. Equal timestamps stay on the same side of the split. Each source model needs at least 20 eligible rows in each split. If no source meets the minimum, training reports the shortage without publishing a new version.
+4. The baseline registry saves the feature configuration, thresholds, versions, model artifacts, and normalized historical feature context. The application validates artifact hashes, model runtime and feature schema on load. On Windows the default is `outputs/baselines`; in Compose it is `/work/baselines` in the existing work volume. `SECLOG_BASELINE_ROOT` selects a different trusted registry. Historical feature context can include original identifiers. Keep the registry local and writable only by trusted operators. Model artifacts are app-generated joblib files.
+5. Full investigation runs the existing rules across all valid normalized events. A fresh feature extractor warms up on saved historical context and processes new events chronologically. In-run feature and rule state stays in memory. Models and thresholds are frozen, and investigation leaves the baseline unchanged.
+6. The B3 correlation and risk engine emits the existing case, timeline and evidence artifacts. `run/summary.json` and `run/performance.json` report coverage and time. `run/ml_unscored.jsonl` gives the ID and reason for each event excluded from ML. Logoffs, process-end rows and rows missing essential source fields can be ineligible. Eligible rows without a fitted source model are reported separately. The labeled evaluation remains available through `scripts/run_baselines.py`.
 
-## Reproduced result
+## Phase 4.1 verification
+
+The four-source synthetic rehearsal fitted all four models on 672 training events and calibrated on 288 later events. Windows and the Docker browser investigated **501 of 501** normalized events with rules and scored **381 of 381 feature-eligible events** with ML (**76.05%** of all events). The 120 ineligible rows were 30 logoffs and 90 process-end events.
+
+The run produced **78 detections, seven cases and seven alerts**. The top three cases covered the deliberately planted early, middle and late failed-login episodes. The other four alerting cases contained no planted episode. These are observations from a small synthetic fixture. The coverage rates measure how many events were processed.
+
+The browser verified all seven raw references in rank 1. The Windows run verified 267 of 267 references across all seven timelines, including any context repeated across cases. PostgreSQL received 501 events and 501 raw references and served the saved run's summary, cases, timeline and event provenance. After a dashboard container restart the baseline loaded all four models and reproduced the coverage; all nine registry files held the same hashes after replay. The Windows regression suite passed **328 tests**, with both PostgreSQL parity checks enabled and zero skips.
+
+## Earlier single-file split verification
 
 The four-source seed-7 synthetic run was prepared from raw logs and an operational manifest with the label files and annotations omitted. Python 3.13.5 with the repository's pinned dependencies read **26,193** rows, rejected **3**, collapsed **288** duplicates, and stored **25,902** events. Training used **12,950** events, calibration **5,181**, and investigation **7,771**.
 

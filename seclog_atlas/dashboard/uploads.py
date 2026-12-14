@@ -10,15 +10,17 @@ import json
 import zlib
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
+from tempfile import TemporaryDirectory
 from typing import Callable
 from uuid import uuid4
 
+from seclog_atlas.baselines import BaselineInfo, SavedBaseline
 from seclog_atlas.contracts import SourceType
 from seclog_atlas.detection.config import load_config
 from seclog_atlas.ingestion.lanl import SOURCE_COLUMNS
 from seclog_atlas.ingestion.manifest import DatasetManifest, FileSpec
 from seclog_atlas.ingestion.timestamps import TimeBasis
-from seclog_atlas.investigation import DEFAULT_CONFIG, run_investigation
+from seclog_atlas.investigation import DEFAULT_CONFIG, run_investigation, train_from_manifest
 
 MIB = 1024 ** 2
 MAX_UPLOAD_MIB = 16
@@ -72,10 +74,7 @@ def _validate_upload(name: str, payload: bytes, budget: int) -> tuple[str, int]:
     return suffix, total
 
 
-def run_uploaded_investigation(
-    root: Path, files: LogFiles, time_basis: TimeBasis, anchor: datetime | None,
-    *, progress: Callable[[str], None],
-) -> Path:
+def _upload_specs(files, time_basis, anchor, progress):
     if not files:
         raise ValueError("Choose at least one log file")
     if time_basis == TimeBasis.RELATIVE_SECONDS and (anchor is None or anchor.utcoffset() is None):
@@ -91,24 +90,46 @@ def run_uploaded_investigation(
             raise ValueError(f"{source.value}: {exc}") from exc
         budget -= expanded
         specs[source] = FileSpec(path=f"raw/{source.value}{suffix}", columns=list(SOURCE_COLUMNS[source]))
+    return specs
 
-    investigation_id = uuid4().hex
-    root.mkdir(parents=True, exist_ok=True)
-    workspace = root / investigation_id
-    workspace.mkdir(exist_ok=False)
-    input_dir = workspace / "input"
+
+def _write_upload(input_dir, dataset_id, files, specs, time_basis, anchor):
     (input_dir / "raw").mkdir(parents=True)
-    manifest = DatasetManifest(dataset_id=investigation_id, kind="dashboard_upload", time_basis=time_basis,
+    manifest = DatasetManifest(dataset_id=dataset_id, kind="dashboard_upload", time_basis=time_basis,
                                time_anchor_utc=anchor, files=specs)
     for source, spec in specs.items():
         with (input_dir / spec.path).open("xb") as raw:
             raw.write(files[source][1])
-    (workspace / "original_names.json").write_text(
-        json.dumps({source.value: name for source, (name, _) in files.items()}, indent=2), encoding="utf-8")
     manifest_path = input_dir / "dataset_manifest.json"
     manifest_path.write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return manifest_path
+
+
+def train_uploaded_baseline(
+    root: Path, files: LogFiles, time_basis: TimeBasis, anchor: datetime | None, training_fraction: float,
+    *, progress: Callable[[str], None],
+) -> BaselineInfo:
+    specs = _upload_specs(files, time_basis, anchor, progress)
+    with TemporaryDirectory(prefix="seclog-baseline-input-") as temp:
+        manifest = _write_upload(Path(temp), uuid4().hex, files, specs, time_basis, anchor)
+        return train_from_manifest(manifest, root, load_config(DEFAULT_CONFIG), training_fraction, progress=progress)
+
+
+def run_uploaded_investigation(
+    root: Path, files: LogFiles, time_basis: TimeBasis, anchor: datetime | None,
+    *, progress: Callable[[str], None], baseline: SavedBaseline | None = None,
+) -> Path:
+    specs = _upload_specs(files, time_basis, anchor, progress)
+    investigation_id = uuid4().hex
+    root.mkdir(parents=True, exist_ok=True)
+    workspace = root / investigation_id
+    workspace.mkdir(exist_ok=False)
+    manifest_path = _write_upload(workspace / "input", investigation_id, files, specs, time_basis, anchor)
+    (workspace / "original_names.json").write_text(
+        json.dumps({source.value: name for source, (name, _) in files.items()}, indent=2), encoding="utf-8")
     result = workspace / "result"
-    run_investigation(manifest_path, result, load_config(DEFAULT_CONFIG), progress=progress)
+    config = baseline.config if baseline else load_config(DEFAULT_CONFIG)
+    run_investigation(manifest_path, result, config, baseline=baseline, progress=progress)
     return result
 
 

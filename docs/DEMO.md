@@ -50,11 +50,50 @@ In the pinned Windows environment (Python 3.13.5), seed 7 produced **25,902 norm
 4. **Entity timeline.** Inspect **host:C500** on **2026-01-14 from 09:00 to 11:00 UTC**. Compare highlighted evidence with the surrounding events.
 5. **API.** If running, show the OpenAPI docs, **GET /health**, **GET /cases**, and a case timeline from the same completed run.
 
+## Phase 4.1 full-dataset rehearsal
+
+Use the Phase 4.1 demo ZIP and its `START-HERE.txt`. In **Baseline Management**, train and activate the historical upload. In **New Investigation**, select that baseline and upload the later logs. The same four parsers and investigation pages are available in the Windows SQLite fallback. [Upload walkthrough and Windows commands](INVESTIGATE.md#upload-in-the-dashboard)
+
+The verified browser run scanned 501 of 501 normalized events with rules and scored 381 with ML. The three deliberately simulated failed-login episodes were in the top three cases. Four additional alerts contained no planted episode. These counts are from the synthetic rehearsal. [Coverage and verification details](INVESTIGATE.md#phase-41-verification)
+
+To update the application containers in the existing Phase 4 Compose project while reusing the prepared work volume and running PostgreSQL service, run:
+
+```powershell
+$project = 'seclog-phase4-verify'
+docker compose -p $project --profile postgres build
+docker compose -p $project --profile postgres up -d --no-deps --no-build dashboard api api-pg
+Invoke-RestMethod http://127.0.0.1:8001/baselines
+```
+
+Baseline versions and the active pointer persist under `/work/baselines`. Restarting the dashboard preserves the selection and saved investigations. An investigation API continues to serve its configured run directory and reports the version that run used in `/summary`. The existing migration procedure below serves a completed upload against PostgreSQL.
+
 ## Optional deployment and LANL
 
 The Windows demonstration uses SQLite for ingestion, detection and timeline queries, with JSONL cases and signals shared by Streamlit and FastAPI. For an unlabeled application demo, use **New Investigation** and the [upload instructions](INVESTIGATE.md#upload-in-the-dashboard). Keep the labeled seed-7 workflow ready as a fallback.
 
 The Docker image generates seed-7 data during the build. Compose keeps generated artifacts and dashboard uploads in the `demo-work` named volume, and PostgreSQL data in `pgdata`. The PostgreSQL profile copies normalized events and raw references from a finished SQLite store and serves them on API port 8001. Case and signal files remain on disk. The dashboard and ingestion pipeline continue to use SQLite.
+
+For the PostgreSQL profile, copy `.env.example` to `.env` once and set a local role, database name, and unique password. Docker Compose reads this file automatically. The default SQLite-only profile works without it. Keep `.env` local and avoid sharing resolved Compose configuration or container environment output.
+
+### Existing PostgreSQL volumes
+
+Use the existing database name and role in `.env` when reusing a database volume. PostgreSQL uses `POSTGRES_PASSWORD` to initialize a new database. Changing the file alone leaves an existing role's password as it was.
+
+To rotate a password, connect through the running database container with an authorized PostgreSQL role. For a standard Compose database using its original role and database in the container environment:
+
+```powershell
+docker compose -p $project --profile postgres exec db sh -ec 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Enter `\password` at the psql prompt and use its hidden password prompts. Exit with `\q`, update the local `.env` to match, then recreate the database container and the PostgreSQL API with the same volumes. Update and recreate any separately launched PostgreSQL API with the new environment as well.
+
+```powershell
+docker compose -p $project --profile postgres up -d --wait --force-recreate --no-deps db
+docker compose -p $project --profile postgres up -d --force-recreate --no-deps api-pg
+Invoke-RestMethod http://127.0.0.1:8001/health
+```
+
+### Verify the Compose deployment
 
 Use a separate Compose project name for validation so its containers, network and volumes are isolated. Phase 4 used Docker Desktop's `desktop-linux` context with Engine 29.10.1 and Compose v5.8.1. If an existing PowerShell window cannot find the Docker command, reopen it or add the installation's `resources\bin` directory to the process PATH.
 
@@ -71,10 +110,15 @@ Open [Streamlit](http://127.0.0.1:8501), the [SQLite API](http://127.0.0.1:8000/
 ```powershell
 docker compose -p $project --profile postgres ps -a
 Invoke-RestMethod http://127.0.0.1:8001/health
-docker compose -p $project --profile postgres exec -T db createdb -U seclog seclog_parity
-$env:SECLOG_TEST_PG_DSN = 'postgresql://seclog:seclog@127.0.0.1:5432/seclog_parity'
-.\.venv\Scripts\python.exe -m pytest -q seclog_atlas/api/tests/test_api.py -k postgres
-.\.venv\Scripts\python.exe -m pytest -q
+docker compose -p $project --profile postgres exec -T db sh -ec 'createdb -U "$POSTGRES_USER" seclog_parity'
+$env:PGUSER = Read-Host 'PostgreSQL role from your local .env'
+$env:SECLOG_TEST_PG_DSN = 'host=127.0.0.1 port=5432 dbname=seclog_parity'
+$env:PGPASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'PostgreSQL password' -AsSecureString)).Password
+try {
+    .\.venv\Scripts\python.exe -m pytest -q
+} finally {
+    Remove-Item Env:PGPASSWORD,Env:PGUSER,Env:SECLOG_TEST_PG_DSN -ErrorAction SilentlyContinue
+}
 ```
 
 Phase 4 used PostgreSQL 17.12. Compose prepared seed 7 and migrated **25,902 events and 26,193 raw references**. Both APIs returned the same **12 cases, 2 alerts and 116 signals**, with matching case and entity timelines and event details. The browser verified all **1,086** raw references in the top synthetic case. The two plain/gzip PostgreSQL parity tests passed, and the full Windows suite passed **325 tests with zero skips** against the separate test database.
@@ -86,7 +130,7 @@ Use **New Investigation** in the containerized dashboard and copy the completed 
 ```powershell
 $id = '<completed-investigation-id>'
 $result = "/work/investigations/$id/result"
-docker compose -p $project --profile postgres exec -T api-pg python scripts/load_postgres.py --store "$result/store" --dsn 'postgresql://seclog:seclog@db:5432/seclog'
+docker compose -p $project --profile postgres exec -T api-pg python scripts/load_postgres.py --store "$result/store"
 docker compose -p $project --profile postgres run -d --no-deps --name seclog-phase4-lanl-api -p 127.0.0.1:8003:8000 -e "SECLOG_RUN=$result/run" api-pg
 Invoke-RestMethod http://127.0.0.1:8003/health
 ```

@@ -5,9 +5,20 @@
 Sponsor: Fujitsu · Institution: Vishwakarma Institute of Technology, Pune · Guide: Prof. Ranjana Jadhav
 Team: Vedant Zatale, Yash Agrawal, Yash Lulla, Harshada Gadade
 
-SecLog Atlas ingests security logs from LANL Cyber1 and controlled scenarios. It detects suspicious behaviour with rules and anomaly models, ranks related activity as investigation cases, and traces timeline evidence to raw records. It flags telemetry quality issues and supports human investigation.
+SecLog Atlas normalizes authentication, process, network flow, and DNS logs. It combines explainable rules with source-specific Isolation Forest models, correlates detections into ranked cases, and reconstructs case and entity timelines with raw-line evidence verification.
 
-> **Status:** under active development. See [docs/ROADMAP.md](docs/ROADMAP.md) for progress against FR-01–FR-32 and [docs/BUILD_LOG.md](docs/BUILD_LOG.md) for a record of every milestone. No performance claims are made until the locked evaluation exists.
+**Phase 4.1** adds persistent behavioural baselines. Train and calibrate on historical data once, then select a saved version to investigate a later batch. Every valid normalized event goes through the rules, and the application reports which events were eligible for and scored by ML. Ground-truth labels are optional for research evaluation and outside the operational upload workflow.
+
+## Architecture
+
+```text
+Historical logs → normalization → chronological training and calibration → baseline registry
+New logs → normalization and provenance → SQLite → rules and saved-model scoring
+         → correlation and risk ranking → cases, coverage and timelines → Streamlit / FastAPI
+                                              └→ optional PostgreSQL event and provenance store
+```
+
+The [Streamlit dashboard](dashboard/app.py) handles uploads, baseline management and investigation views. [FastAPI](seclog_atlas/api/app.py) serves a configured run's cases, timelines and event provenance and reports baseline and coverage metadata. SQLite is the default event store. The optional PostgreSQL API reads migrated events and provenance while sharing the run's JSONL case files.
 
 ## Setup
 
@@ -19,42 +30,45 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-## Usage
+## Start on Windows
 
-For the clean-checkout Windows demo, use the launcher and rehearsal steps in the [demo guide](docs/DEMO.md). The launcher generates the seed-7 synthetic dataset and builds the SQLite store and ranked cases automatically.
-
-For a new batch of logs without ground truth, use the [unlabeled investigation guide](docs/INVESTIGATE.md). It covers the supported file layouts, the CLI, and opening the resulting cases in the dashboard and API.
-
-Ingest the controlled fixture (reports rows read/rejected, writes the event store and quality report):
+The launcher generates a seed-7 synthetic dataset, builds the SQLite store, and loads a completed run. Open the [dashboard](http://127.0.0.1:8501). Start the optional [API](http://127.0.0.1:8000/docs) in a second terminal.
 
 ```powershell
-python scripts/ingest.py --manifest data/fixtures/scn001/dataset_manifest.json --out outputs/scn001 --labels
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_demo.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_demo.ps1 -Mode Api
 ```
 
-Cut a subset from the LANL Cyber1 release (see "Data" below), then ingest it:
+## Start with Docker Compose
+
+Run the SQLite-backed deployment from the repository root:
 
 ```powershell
-python scripts/prepare_lanl_subset.py --lanl-dir <folder with auth.txt.gz ...> --start 150000 --end 236400 --out data/lanl/day2
-python scripts/ingest.py --manifest data/lanl/day2/dataset_manifest.json --out outputs/day2 --labels
+docker compose up -d --build --wait
 ```
 
-Detection and baseline workflow on the synthetic demo dataset (protocol and results: [docs/evaluation.md](docs/evaluation.md)):
+For PostgreSQL, copy `.env.example` to `.env` on first setup, then edit the local file to choose a role, database name, and unique password before starting the profile. Keep the file private. The PostgreSQL API listens on [port 8001](http://127.0.0.1:8001/docs).
 
 ```powershell
-python scripts/generate_demo_data.py --out data/demo --seed 7
-python scripts/train_detector.py --manifest data/demo/dataset_manifest.json --out outputs/models
-python scripts/run_detection.py --manifest data/demo/dataset_manifest.json --model outputs/models --correlate --out outputs/detection
-python scripts/run_baselines.py --manifest data/demo/dataset_manifest.json --out outputs/baselines
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env }
+# Edit .env locally before running the next command.
+docker compose --profile postgres up -d --build --wait
 ```
 
-## Data
+The named volumes hold generated outputs, saved baselines, investigations, and PostgreSQL data. Services bind to localhost. Use `docker compose --profile postgres stop` when finished. For existing volumes, follow the [deployment and credential rotation guide](docs/DEMO.md#existing-postgresql-volumes).
 
-| Dataset | Where | In git? |
-|---|---|---|
-| Controlled scenario SCN-001 | `data/fixtures/scn001/` | yes (synthetic) |
-| LANL Cyber1 subsets | `data/lanl/` | **no** (licence; NFR-12) |
+## Train a baseline and investigate
 
-LANL red-team labels are partial: unlabelled events are treated as **unknown, not benign**.
+1. In **Baseline Management**, upload historical authentication, process, network flow, or DNS logs as headerless LANL-style text or gzip files. Set the timestamp format and, for relative seconds, the UTC anchor.
+2. Train a version. The default is a chronological 70/30 split, with each source model requiring at least 20 eligible rows per split. Activate that version, or select a compatible previous version.
+3. In **New Investigation**, select the version and upload the later logs. The process keeps the baseline unchanged, runs the rules across the whole input, and shows ML coverage and per-source exclusions.
+4. Open the resulting cases and timelines. Select **Verify every line against the raw logs** to check evidence digests. Completed investigations can be reopened later. [File layouts, CLI commands and worked example](docs/INVESTIGATE.md)
+
+## Datasets and limitations
+
+- **Synthetic:** The small [SCN-001 fixture](data/fixtures/scn001/) is tracked. The [seed-7 generator](scripts/generate_demo_data.py) produces the larger local demo. Generated outputs and databases are ignored.
+- **Real telemetry:** The LANL Cyber1 release supplied the project's four-source historical evaluation. Its red-team annotations are partial. Original archives and derived LANL subsets stay outside Git. CIC-IDS2017 is used by a separate classifier experiment. [Dataset provenance and file layouts](docs/data-dictionary.md) · [Evaluation protocol](docs/evaluation.md)
+- **Operational limits:** This is a local batch workflow. Uploads are capped at 16 MiB per file, and normalization is capped at 250,000 events per input. Investigation timestamps must follow the baseline history. Missing or incompatible source models affect ML coverage. Risk scores rank cases for review, and coverage measures how many records were processed.
 
 ## Layout
 
@@ -62,12 +76,15 @@ LANL red-team labels are partial: unlabelled events are treated as **unknown, no
 seclog_atlas/
   contracts/          frozen cross-module schemas (v1.5.0)
   ingestion/          LANL parsers, timestamps, pipeline, quality report
-  storage/            SQLite event store; separate evaluation-only label store
-  detection/          rules R001-R012, behavioural features, Isolation Forest, correlation and risk ranking
-configs/              detection.yaml (all thresholds; hash recorded on every detection)
-  evaluation/         evaluation-only: labels, campaign-aware splits, metrics, baselines B0-B2
+  storage/            SQLite and PostgreSQL event and provenance stores
+  detection/          rules, behavioural features, Isolation Forest, correlation and risk ranking
+  baselines.py        persistent operational baseline versions
+  investigation.py    shared file-to-case workflow
+  evaluation/         research-only labels, campaign-aware splits, metrics and B0–B3
   synthetic/          seeded demo dataset generator (LANL format, labels in protected/)
   next_best_evidence/ separate research selector prototype
+dashboard/            Streamlit entry point
+configs/              versioned detector settings
 scripts/              command-line tools
 data/fixtures/        committed controlled scenarios
 docs/                 audit, contracts, data dictionary, roadmap, build log, reference documents

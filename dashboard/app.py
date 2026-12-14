@@ -40,7 +40,9 @@ from seclog_atlas.dashboard.data import (  # noqa: E402
     timeline_rows,
 )
 from seclog_atlas.storage import EventStore  # noqa: E402
-from seclog_atlas.dashboard.upload_page import show_upload_page  # noqa: E402
+from seclog_atlas.baselines import baseline_root  # noqa: E402
+from seclog_atlas.dashboard.baseline_page import show_baseline_page  # noqa: E402
+from seclog_atlas.dashboard.upload_page import show_coverage, show_upload_page  # noqa: E402
 from seclog_atlas.timeline import TimelineConfig, build_case_timeline, build_entity_timeline, verify_timeline  # noqa: E402
 
 st.set_page_config(page_title="SecLog Atlas", layout="wide")
@@ -188,11 +190,15 @@ store_dir = st.sidebar.text_input("Store directory", key="selected_store")
 run_dir = st.sidebar.text_input("Run directory", key="selected_run")
 st.session_state["data_root"] = st.sidebar.text_input("Dataset root (raw logs)", key="selected_data_root")
 page = st.sidebar.radio("Page", ["Overview", "Alert queue", "Case investigation", "Entity timeline",
-                                "New Investigation"], key="selected_page")
+                                "New Investigation", "Baseline Management"], key="selected_page")
+
+if page == "Baseline Management":
+    show_baseline_page(baseline_root())
+    st.stop()
 
 if page == "New Investigation":
     upload_root = Path(os.environ.get("SECLOG_UPLOAD_ROOT", ROOT / "outputs" / "dashboard-investigations"))
-    show_upload_page(upload_root)
+    show_upload_page(upload_root, baseline_root())
     st.stop()
 
 if not (store_dir and run_dir and Path(run_dir, "groups_B3.jsonl").exists()
@@ -234,8 +240,12 @@ if page == "Overview":
     if operational:
         ingest = summary["ingestion"]
         st.caption(f"Read {ingest['rows_read']:,} rows. Rejected {ingest['rejected']:,} and collapsed "
-                   f"{ingest['duplicates_collapsed']:,} duplicates. Trained on {summary['training_events']:,} "
-                   f"events and set model thresholds using {summary['calibration_events']:,} later events.")
+                   f"{ingest['duplicates_collapsed']:,} duplicates.")
+        if summary.get("baseline_version"):
+            show_coverage(summary)
+        else:
+            st.caption(f"Trained on {summary['training_events']:,} events and set model thresholds using "
+                       f"{summary['calibration_events']:,} later events.")
         if not cases:
             st.info("No investigation cases were generated for this window.")
     else:

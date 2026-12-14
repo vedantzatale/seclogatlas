@@ -7,7 +7,7 @@ and the event store it ran on: SQLite on a laptop, PostgreSQL for a shared deplo
     uvicorn seclog_atlas.api.app:app            # configured by environment variables:
       SECLOG_RUN        run directory (groups_B3.jsonl, signals.jsonl, summary.json)   required
       SECLOG_STORE      store directory with events.sqlite                              or
-      SECLOG_PG_DSN     PostgreSQL DSN, e.g. postgresql://seclog:seclog@db:5432/seclog
+      SECLOG_PG_DSN     PostgreSQL connection options; libpq reads other settings from PG* variables
     Interactive docs at /docs.
 
 Endpoints: /health, /summary, /cases, /cases/{id}, /cases/{id}/timeline,
@@ -24,6 +24,7 @@ from typing import Callable, List
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
+from seclog_atlas.baselines import active_version, baseline_root, baseline_versions
 from seclog_atlas.contracts import AlertCase, DetectionSignal, NormalizedEvent, RawEventReference, TimeWindow, Timeline
 from seclog_atlas.dashboard.data import load_cases, load_signals, load_summary
 from seclog_atlas.timeline import TimelineConfig, build_case_timeline, build_entity_timeline
@@ -42,7 +43,8 @@ class EventDetail(BaseModel):
     raw_references: List[RawEventReference]
 
 
-def create_app(run_dir: Path, open_store: Callable[[], object], backend: str = "sqlite") -> FastAPI:
+def create_app(run_dir: Path, open_store: Callable[[], object], backend: str = "sqlite",
+               registry: Path | None = None) -> FastAPI:
     """`open_store()` returns a context-managed read-only store (EventStore or PostgresEventStore)."""
     run_dir = Path(run_dir)
     cases = load_cases(run_dir)
@@ -75,6 +77,16 @@ def create_app(run_dir: Path, open_store: Callable[[], object], backend: str = "
     def get_summary():
         """Operational counts or the evaluation summary, depending on the run type."""
         return summary
+
+    @app.get("/baselines")
+    def get_baselines():
+        """Active version and registry metadata. /summary identifies the version used by this run."""
+        if registry is None:
+            return {"active_baseline_version": None, "versions": []}
+        return {
+            "active_baseline_version": active_version(registry),
+            "versions": [info.model_dump(exclude={"artifacts"}) for info in baseline_versions(registry)],
+        }
 
     @app.get("/cases", response_model=List[AlertCase])
     def list_cases(alerts_only: bool = True, limit: int = Query(100, ge=1, le=10_000), offset: int = Query(0, ge=0)):
@@ -125,13 +137,13 @@ def create_app_from_env() -> FastAPI:
     if os.environ.get("SECLOG_PG_DSN"):
         from seclog_atlas.storage.postgres_store import PostgresEventStore
         dsn = os.environ["SECLOG_PG_DSN"]
-        return create_app(Path(run), lambda: PostgresEventStore(dsn), backend="postgresql")
+        return create_app(Path(run), lambda: PostgresEventStore(dsn), backend="postgresql", registry=baseline_root())
     store = os.environ.get("SECLOG_STORE")
     if not store:
         raise RuntimeError("set SECLOG_STORE (SQLite store directory) or SECLOG_PG_DSN")
     from seclog_atlas.storage import EventStore
     path = Path(store) / "events.sqlite"
-    return create_app(Path(run), lambda: EventStore(path, read_only=True), backend="sqlite")
+    return create_app(Path(run), lambda: EventStore(path, read_only=True), backend="sqlite", registry=baseline_root())
 
 
 def __getattr__(name: str):

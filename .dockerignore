@@ -1,5 +1,17 @@
 .venv
 .git
+.env
+.env.*
+*.env
+**/.env
+**/.env.*
+**/*.env
+**/.pgpass
+**/pgpass.conf
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
 .pytest_cache
 **/__pycache__
 **/*.pyc

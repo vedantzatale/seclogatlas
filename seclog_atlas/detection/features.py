@@ -124,9 +124,11 @@ def event_feature_names(config: DetectionConfig) -> Tuple[str, ...]:
 
 
 def extract_event_features(events: Sequence[NormalizedEvent], config: DetectionConfig,
-                           baseline=None) -> FeatureTable:
+                           baseline=None, *, history: Sequence[NormalizedEvent] = ()) -> FeatureTable:
     """`baseline` (a fitted RuleBaseline) supplies peer groups; without it peer features are NaN."""
     extractor = EventFeatureExtractor(config, baseline)
+    for event in chronological(auth_decisions(history, config)):
+        extractor.row(event)
     rows: List[List[float]] = []
     ids: List[str] = []
     for event in chronological(auth_decisions(events, config)):

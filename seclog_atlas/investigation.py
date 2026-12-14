@@ -6,9 +6,11 @@ import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
+from tempfile import TemporaryDirectory
 from time import perf_counter
 from typing import Callable
 
+from seclog_atlas.baselines import BaselineInfo, SavedBaseline, investigate_with_baseline, train_baseline
 from seclog_atlas.detection.config import DetectionConfig
 from seclog_atlas.detection.investigation import investigate
 from seclog_atlas.ingestion.lanl import EXPECTED_COLUMNS
@@ -45,9 +47,38 @@ def _raw_files(manifest: DatasetManifest, manifest_path: Path) -> dict:
         inputs[source] = raw_path
     return inputs
 
+
+def _normalize(manifest, store_dir: Path, progress):
+    progress("Normalizing logs and recording raw-line provenance")
+    with EventStore(store_dir / "events.sqlite") as store:
+        ingested = ingest_to_store(manifest, store, datetime.now(timezone.utc).replace(microsecond=0),
+                                   progress=lambda n: progress(f"Read {n:,} raw rows"), progress_every=25_000)
+        report = quality_report(manifest, ingested.stats, ingested.quality, ingested.coverage)
+        write_jsonl(store_dir / "parse_errors.jsonl", store.parse_errors(manifest.dataset_id))
+        (store_dir / "quality_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if ingested.events > MAX_EVENTS:
+            raise ValueError(f"{ingested.events:,} events exceed this workflow's {MAX_EVENTS:,}-event limit. "
+                             "Select a smaller time window and use a new output directory.")
+        events = list(store.iter_events(manifest.dataset_id))
+    progress(f"Read {ingested.rows_read:,} rows, normalized {len(events):,}, rejected {ingested.rows_rejected:,}")
+    return ingested, report, events
+
+
+def train_from_manifest(
+    manifest_path: Path, root: Path, config: DetectionConfig, training_fraction: float = 0.7,
+    *, progress: Callable[[str], None] = print,
+) -> BaselineInfo:
+    manifest = DatasetManifest.load(manifest_path)
+    _raw_files(manifest, manifest_path)
+    with TemporaryDirectory(prefix="seclog-history-") as temp:
+        _, report, events = _normalize(manifest, Path(temp), progress)
+        return train_baseline(root, events, config, manifest.dataset_id, report["totals"], training_fraction,
+                              progress=progress)
+
+
 def run_investigation(
     manifest_path: Path, out: Path, config: DetectionConfig, investigate_from: datetime | None = None,
-    *, progress: Callable[[str], None] = print,
+    *, baseline: SavedBaseline | None = None, progress: Callable[[str], None] = print,
 ) -> dict:
     """Create a new investigation. The summary appears only after all artifacts are written."""
     started = perf_counter()
@@ -55,7 +86,9 @@ def run_investigation(
     inputs = _raw_files(manifest, manifest_path)
     if investigate_from is not None and investigate_from.utcoffset() is None:
         raise ValueError("--investigate-from needs a timezone, for example 2026-01-14T09:00:00Z")
-    if config.threshold.policy == "max_f1":
+    if baseline is not None and investigate_from is not None:
+        raise ValueError("A saved baseline investigates the full dataset. Omit --investigate-from.")
+    if baseline is None and config.threshold.policy == "max_f1":
         raise ValueError("Use an unlabeled threshold policy: auto, quantile, or fixed")
     if out.exists():
         raise ValueError(f"Output already exists: {out}. Choose a new directory.")
@@ -77,23 +110,15 @@ def run_investigation(
     snapshot_path.write_text(snapshot.model_dump_json(indent=2) + "\n", encoding="utf-8")
     snapshot = DatasetManifest.load(snapshot_path)
 
-    progress("Normalizing logs and recording raw-line provenance")
-    with EventStore(store_dir / "events.sqlite") as store:
-        ingested = ingest_to_store(snapshot, store, datetime.now(timezone.utc).replace(microsecond=0),
-                                   progress=lambda n: progress(f"Read {n:,} raw rows"), progress_every=25_000)
-        report = quality_report(snapshot, ingested.stats, ingested.quality, ingested.coverage)
-        write_jsonl(store_dir / "parse_errors.jsonl", store.parse_errors(snapshot.dataset_id))
-        (store_dir / "quality_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        if ingested.events > MAX_EVENTS:
-            raise ValueError(f"{ingested.events:,} events exceed this workflow's {MAX_EVENTS:,}-event limit. "
-                             "Select a smaller time window and use a new output directory.")
-        events = list(store.iter_events(snapshot.dataset_id))
-
-    progress(f"Read {ingested.rows_read:,} rows, normalized {len(events):,}, rejected {ingested.rows_rejected:,}")
+    ingested, report, events = _normalize(snapshot, store_dir, progress)
     timings = {}
-    summary = investigate(events, config, run, investigate_from, progress=progress, timings=timings)
-    summary.update(mode="investigation", dataset_id=snapshot.dataset_id, ingestion=report["totals"])
+    if baseline is None:
+        summary = investigate(events, config, run, investigate_from, progress=progress, timings=timings)
+    else:
+        summary = investigate_with_baseline(events, baseline, run, progress=progress, timings=timings)
     elapsed = perf_counter() - started
+    summary.update(mode="investigation", dataset_id=snapshot.dataset_id, ingestion=report["totals"],
+                   processing_seconds=round(elapsed, 4))
     performance = {
         "rows_read": ingested.rows_read,
         "normalized_events": ingested.events,

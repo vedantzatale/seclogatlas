@@ -150,9 +150,12 @@ class SourceFeatureExtractor:
         return FeatureTable(f"{source}_event", SOURCE_FEATURE_VERSION, names, list(ids), [(i,) for i in ids], X)
 
 
-def extract_source_features(events: Sequence[NormalizedEvent], config: DetectionConfig) -> Dict[str, FeatureTable]:
+def extract_source_features(events: Sequence[NormalizedEvent], config: DetectionConfig, *,
+                            history: Sequence[NormalizedEvent] = ()) -> Dict[str, FeatureTable]:
     """One FeatureTable per modelled source present in `events` (chronological rows)."""
     extractor = SourceFeatureExtractor(config)
+    for event in chronological(history):
+        extractor.row(event)
     ids: Dict[str, List[str]] = {s: [] for s in MODELLED_SOURCES}
     rows: Dict[str, List[List[float]]] = {s: [] for s in MODELLED_SOURCES}
     for event in chronological(events):

@@ -4,6 +4,14 @@ __pycache__/
 .pytest_cache/
 .env
 *.env
+.env.*
+!.env.example
+.pgpass
+pgpass.conf
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Real datasets and generated artifacts stay out of Git; fixtures are committed (NFR-12).
 data/lanl/
@@ -14,7 +22,15 @@ outputs/
 experiments/results/
 *.parquet
 *.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
 *.db
+*.db-wal
+*.db-shm
+*.joblib
 data/demo/
 
 .claude/settings.local.json
